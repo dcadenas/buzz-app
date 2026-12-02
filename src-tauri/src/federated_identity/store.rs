@@ -505,8 +505,13 @@ pub(crate) fn agent_grant_key(account: &str, owner: &str, agent: &str) -> String
 
 pub(crate) fn root() -> Result<PathBuf, &'static str> {
     dirs::data_dir()
-        .map(|path| path.join(format!(".{SERVICE}")))
+        .map(|data| root_in(&data))
         .ok_or("storage-unavailable")
+}
+
+/// The index beside app data in the user data folder `data`.
+pub(crate) fn root_in(data: &std::path::Path) -> PathBuf {
+    data.join(format!(".{SERVICE}"))
 }
 
 /// Called before the existing boot owner deletes the human key or opens a WebView.
