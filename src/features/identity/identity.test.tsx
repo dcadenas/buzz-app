@@ -38,6 +38,7 @@ import { IdentitySetup } from "./IdentitySetup";
 import { PrivateKey } from "./PrivateKey";
 import { SignOutDialog, WIPE_PHRASE } from "./SignOut";
 import { Welcome } from "./Welcome";
+import { HELD_COMMUNITY_TTL } from "./held-community";
 import {
   createInviteIntent,
   type JoinRequest,
@@ -6515,6 +6516,112 @@ it("Back on Enter your private key, opened from Let's find your account with a h
   expect(connect).not.toHaveBeenCalled();
   expect(links.requests.snapshot()).toBeUndefined();
   expect(identity.snapshot().status).toBe("missing");
+});
+
+const HELD_KEY = "buzz.first-run-held-community.v1";
+const keptCommunity = () => {
+  const raw = localStorage.getItem(HELD_KEY);
+  return raw === null ? null : (JSON.parse(raw) as unknown);
+};
+
+it("an invite link held when Buzz quits before a key exists comes back on the next launch as its community, with no code kept, and Not now drops it for good", async () => {
+  const relay = landingRelay(design);
+  relay.info.resolve();
+  const { signedIn, connect } = heldSignIn();
+  const first = firstRunWithLinks({ launch: [osInvite(design)], connect });
+  const user = userEvent.setup();
+  try {
+    await invitedHeading("design");
+    await user.click(screen.getByRole("button", { name: SIGN_IN }));
+    await waitingHeading();
+    // Only the community's public address is kept: no code, receipt or key.
+    expect(keptCommunity()).toEqual({
+      community: design,
+      at: expect.any(Number),
+    });
+    expect(localStorage.getItem(HELD_KEY)).not.toContain(inviteCode);
+    // Quit while the browser has the sign-up.
+    first.unmount();
+    first.identity.dispose();
+    const second = firstRunWithLinks({ connect });
+    // Looked up again and named, as a community link is: the code is gone.
+    expect(
+      await screen.findByRole("heading", { name: "Join this community" }),
+    ).toBeVisible();
+    expect(screen.getByText("design.communities.buzz.xyz")).toBeVisible();
+    expect(relay.relayCalls).toEqual([...relay.lookup, ...relay.lookup]);
+    expect(landingButtons()).toEqual([SIGN_IN, RETURNING, "Not now"]);
+    expect(connect).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Not now" }));
+    expect(welcomeHeading()).toBeVisible();
+    expect(keptCommunity()).toBeNull();
+    second.unmount();
+    second.identity.dispose();
+    firstRunWithLinks({ connect });
+    expect(await screen.findByRole("button", { name: SIGN_IN })).toBeVisible();
+    expect(
+      screen.queryByRole("heading", { name: "Join this community" }),
+    ).toBeNull();
+    expect(relay.relayCalls).toEqual([...relay.lookup, ...relay.lookup]);
+  } finally {
+    signedIn.resolve(credential);
+  }
+});
+
+it("a kept community a day old, or one that is not a valid address, is removed at launch and opens nothing", async () => {
+  const relay = landingRelay(design);
+  relay.info.resolve();
+  for (const kept of [
+    { community: design, at: Date.now() - HELD_COMMUNITY_TTL },
+    { community: "relay.example.com", at: Date.now() },
+  ]) {
+    localStorage.setItem(HELD_KEY, JSON.stringify(kept));
+    const launch = firstRunWithLinks();
+    expect(await screen.findByRole("button", { name: SIGN_IN })).toBeVisible();
+    expect(keptCommunity()).toBeNull();
+    expect(relay.relayCalls).toEqual([]);
+    launch.unmount();
+    launch.identity.dispose();
+  }
+});
+
+it("the kept community is removed once setup makes a key, and a launch with an identity removes it without opening first run", async () => {
+  const member = keypair();
+  const relay = nativeRelay(member);
+  relay.admitted = false;
+  const connect = vi.fn().mockResolvedValue(credential);
+  const { identity } = firstRunWithLinks({
+    launch: [osInvite(relay.origin)],
+    connect,
+    servers: hostingServers,
+  });
+  const user = userEvent.setup();
+  await invitedHeading("relay.example.com:8443");
+  expect(keptCommunity()).toMatchObject({ community: relay.origin });
+  await user.click(screen.getByRole("button", { name: SIGN_IN }));
+  expect(
+    await screen.findByRole("heading", { name: "Join Community" }),
+  ).toBeVisible();
+  expect(identity.snapshot().status).toBe("ready");
+  // Held in memory for Join, no longer across a quit.
+  expect(keptCommunity()).toBeNull();
+  cleanup();
+  identity.dispose();
+  // A launch with the identity already saved: the gate lifts at once.
+  localStorage.setItem(
+    HELD_KEY,
+    JSON.stringify({ community: relay.origin, at: Date.now() }),
+  );
+  const answer = vi.mocked(invoke).getMockImplementation();
+  vi.mocked(invoke).mockImplementation((command, args) =>
+    command === "identity_restore"
+      ? Promise.resolve(member.pubkey)
+      : (answer?.(command, args) as Promise<unknown>),
+  );
+  const { links } = firstRunWithLinks({ servers: hostingServers });
+  expect(await screen.findByText("Signed in")).toBeVisible();
+  expect(keptCommunity()).toBeNull();
+  expect(links.requests.snapshot()).toBeUndefined();
 });
 
 it("an invite opened while old Buzz's identity is being saved is left for the join dialog that identity opens", async () => {

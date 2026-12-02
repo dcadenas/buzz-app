@@ -173,7 +173,10 @@ if that desktop app is up and running.
   never joins by itself; you join after signing in. **Use a different account**
   and **Back** after a sign-in that didn't work keep the invite. If a sign-in
   saved a key here before setup stopped, **Continue without signing in** opens
-  Buzz and the invite's join dialog.
+  Buzz and the invite's join dialog. If you quit before your identity is made,
+  Buzz names the community again for a day on its next launch. It keeps only
+  the community's address, not the invite code, so a community that needs one
+  asks for it when you join.
 - **While the browser is open.** Buzz shows **Continue in your browser** and
   carries on by itself when you finish there; **Let’s find your account** waits
   on its own page instead. **Open browser** opens the page again, and the back
