@@ -6568,11 +6568,15 @@ it("an invite link held when Buzz quits before a key exists comes back on the ne
   }
 });
 
-it("a kept community a day old, or one that is not a valid address, is removed at launch and opens nothing", async () => {
+it("a kept community a day old, dated ahead, malformed, or not a valid address, is removed at launch and opens nothing", async () => {
   const relay = landingRelay(design);
   relay.info.resolve();
   for (const kept of [
     { community: design, at: Date.now() - HELD_COMMUNITY_TTL },
+    { community: design, at: Date.now() + 60_000 },
+    { community: design },
+    { community: 8443, at: Date.now() },
+    null,
     { community: "relay.example.com", at: Date.now() },
   ]) {
     localStorage.setItem(HELD_KEY, JSON.stringify(kept));

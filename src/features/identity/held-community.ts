@@ -27,6 +27,23 @@ export function releaseCommunity() {
   }
 }
 
+type Kept = { community: string; at: number };
+
+/** What was kept, when it has the shape `holdCommunity` writes. */
+function keptEntry(raw: string): Kept | undefined {
+  const kept: unknown = JSON.parse(raw);
+  if (!kept || typeof kept !== "object") return undefined;
+  const { community, at } = kept as Partial<Record<keyof Kept, unknown>>;
+  if (typeof community !== "string" || typeof at !== "number") return undefined;
+  return { community, at };
+}
+
+/** Held less than `HELD_COMMUNITY_TTL` ago, and still a valid destination. */
+function usable({ community, at }: Kept, now: number) {
+  const fresh = now >= at && now - at < HELD_COMMUNITY_TTL;
+  return fresh && communityDestination(community).url === community;
+}
+
 /**
  * The kept community, if one was held less than `HELD_COMMUNITY_TTL` ago and
  * is still a valid destination; anything else kept is removed.
@@ -35,19 +52,8 @@ export function heldCommunity(now = Date.now()): string | undefined {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw === null) return undefined;
-    const kept: unknown = JSON.parse(raw);
-    if (
-      kept &&
-      typeof kept === "object" &&
-      "community" in kept &&
-      "at" in kept &&
-      typeof kept.community === "string" &&
-      typeof kept.at === "number" &&
-      now >= kept.at &&
-      now - kept.at < HELD_COMMUNITY_TTL &&
-      communityDestination(kept.community).url === kept.community
-    )
-      return kept.community;
+    const kept = keptEntry(raw);
+    if (kept && usable(kept, now)) return kept.community;
   } catch {
     // Unreadable: removed below.
   }
