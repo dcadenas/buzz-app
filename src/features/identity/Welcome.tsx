@@ -491,6 +491,8 @@ export function Welcome({
     if (state.status !== "missing") return releaseCommunity();
     const kept = heldCommunity();
     if (!kept) return;
+    // Came from a link, so the ways back keep it as they keep that link.
+    fromLink.current = true;
     setFinding(kept);
     setInviteCode("");
     setJoinAtOnce(false);
