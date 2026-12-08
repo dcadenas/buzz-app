@@ -282,3 +282,19 @@ it("follows reduced-motion changes while mounted and removes its subscription", 
   view.unmount();
   expect(remove).toHaveBeenCalledWith("change", expect.any(Function));
 });
+
+it("completes exit removal when a row is removed during a distant-reorder hide fade", async () => {
+  vi.useFakeTimers();
+  const initial = ["a", "b", "c", "d", "e", "f"];
+  const view = render(rows(initial));
+  // Trigger a distant reorder so "f" starts fading out in the hide branch.
+  view.rerender(rows(["f", "a", "b", "c", "d", "e"]));
+  await act(() => vi.advanceTimersByTimeAsync(200));
+  // Remove "f" before the hide fade finishes; exit must take over and call safeToRemove.
+  view.rerender(rows(["a", "b", "c", "d", "e"]));
+  await act(() => vi.advanceTimersByTimeAsync(250));
+  expect(view.container.querySelectorAll("[data-card-leaving]").length).toBe(0);
+  expect(screen.getAllByRole("button").map((node) => node.textContent)).toEqual(
+    ["a", "b", "c", "d", "e"],
+  );
+});

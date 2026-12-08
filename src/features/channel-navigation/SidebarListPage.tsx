@@ -1,6 +1,16 @@
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import styles from "./SidebarFrame.module.css";
-import "./sidebar-page-transition.css";
+
+function motionToken(element: Element, name: string, fallback: string) {
+  const value = getComputedStyle(element).getPropertyValue(name).trim();
+  return value || fallback;
+}
+
+function durationMs(value: string, fallback: number) {
+  const amount = Number.parseFloat(value);
+  if (!Number.isFinite(amount)) return fallback;
+  return value.endsWith("ms") ? amount : amount * 1000;
+}
 
 /** A second page in the same viewport and navigation landmark as the list. */
 export function SidebarListPage({
@@ -58,9 +68,9 @@ export function SidebarListPage({
 }
 
 /**
- * The browser captures the visible list before the change. The next page is
- * fully laid out before it slides into view, so moving rows between pages
- * never exposes an empty card or requires two live copies of the rows.
+ * Runs a scoped GPU slide on the entering sidebar layer using the design
+ * system's settle motion tokens, avoiding document-global view transitions
+ * and :root invalidation.
  */
 export function useSidebarPageTransition(
   viewport: RefObject<HTMLElement | null>,
@@ -81,8 +91,6 @@ export function useSidebarPageTransition(
       !!node?.getClientRects().length &&
       !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches &&
       !document.documentElement.hasAttribute("data-keyboard-navigation");
-    // Scoped GPU transform on the entering sidebar layer avoids document-global
-    // startViewTransition snapshots, flushSync stalls, and :root invalidation.
     update();
     if (!animate || !node) return;
     if (frameRef.current) cancelAnimationFrame(frameRef.current);
@@ -96,14 +104,23 @@ export function useSidebarPageTransition(
             );
       if (!target || typeof target.animate !== "function") return;
       const fromX = direction === "forward" ? "20%" : "-12%";
+      const duration = durationMs(
+        motionToken(node, "--duration-settle", "180ms"),
+        180,
+      );
+      const easing = motionToken(
+        node,
+        "--easing-settle",
+        "cubic-bezier(0.2, 0, 0, 1)",
+      );
       target.animate(
         [
           { transform: `translate3d(${fromX}, 0, 0)`, opacity: 0.72 },
           { transform: "translate3d(0, 0, 0)", opacity: 1 },
         ],
         {
-          duration: 180,
-          easing: "cubic-bezier(0.2, 0, 0, 1)",
+          duration,
+          easing,
         },
       );
     });

@@ -10,7 +10,10 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { ChannelActivityPopover } from "./ChannelActivityPopover";
+import {
+  ChannelActivityPopover,
+  ChannelActivityPopoverHost,
+} from "./ChannelActivityPopover";
 import { Button } from "../../shared/design-system/ui/Button";
 import { ChannelSidebarRows } from "../../features/channel-navigation/ChannelSidebarRows";
 import type { RelaySession } from "../../features/relay/session";
@@ -833,4 +836,92 @@ test("a press while there is no activity does not block the hover preview once a
   expect(
     await screen.findByRole("dialog", { name: "Activity in Studio" }),
   ).toBeVisible();
+});
+
+test("shared ChannelActivityPopoverHost serves multiple rows with hover preview and closes when activity clears", async () => {
+  const user = userEvent.setup();
+  const listeners = new Set<() => void>();
+  let studioSnapshot: ThreadActivitySnapshot = {
+    channelId: "studio",
+    items: [
+      {
+        channelId: "studio",
+        rootId: "thread",
+        latestMessageId: "message",
+        authorId: "alex",
+        createdAt: 1,
+        preview: "Shared host unread",
+        unreadCount: 1,
+      },
+    ],
+    coverage: "observed",
+    freshness: "observed",
+  };
+  const quietSnapshot: ThreadActivitySnapshot = {
+    channelId: "quiet",
+    items: [],
+    coverage: "observed",
+    freshness: "observed",
+  };
+  const session = {
+    unread: {
+      activity: (channelId: string) =>
+        channelId === "studio" ? studioSnapshot : quietSnapshot,
+      inbox: () => ({
+        status: "ready" as const,
+        items: [],
+        freshness: "unknown" as const,
+      }),
+      subscribeInbox: () => () => {},
+      subscribeActivity: (_channelId: string, listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
+    profiles: {
+      snapshot: () => new Map(),
+      subscribe: () => () => {},
+      ensure: async () => {},
+    },
+    agentChoices: { snapshot: () => ({ identities: [] }) },
+    inboxFeed: settledFeed,
+  } as unknown as RelaySession;
+  render(
+    <ChannelActivityPopoverHost>
+      <ChannelActivityPopover
+        session={session}
+        channelId="studio"
+        channelName="Studio"
+        trigger={<Button>Studio</Button>}
+        onOpenThread={vi.fn()}
+        onOpenMention={vi.fn()}
+      />
+      <ChannelActivityPopover
+        session={session}
+        channelId="quiet"
+        channelName="Quiet"
+        trigger={<Button>Quiet</Button>}
+        onOpenThread={vi.fn()}
+        onOpenMention={vi.fn()}
+      />
+    </ChannelActivityPopoverHost>,
+  );
+  const studio = screen.getByRole("button", { name: "Studio" });
+  const quiet = screen.getByRole("button", { name: "Quiet" });
+  expect(studio).toHaveAttribute("aria-expanded", "false");
+  expect(quiet).toHaveAttribute("aria-expanded", "false");
+
+  await user.hover(studio);
+  const dialog = await screen.findByRole("dialog", {
+    name: "Activity in Studio",
+  });
+  expect(dialog).toBeVisible();
+  expect(studio).toHaveAttribute("data-popup-preview");
+  expect(quiet).not.toHaveAttribute("data-popup-preview");
+
+  studioSnapshot = { ...studioSnapshot, items: [] };
+  act(() => {
+    for (const listener of listeners) listener();
+  });
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
 });

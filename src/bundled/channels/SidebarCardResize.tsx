@@ -186,7 +186,6 @@ export function SidebarCardResize({
   onSeeMore,
   away = false,
   windowable = false,
-  totalCount,
   children,
 }: {
   label: string;
@@ -208,8 +207,6 @@ export function SidebarCardResize({
   away?: boolean;
   /** True for vertical row lists where offscreen clipped rows can be stubbed. */
   windowable?: boolean;
-  /** Full row count so aria-valuemax and trims stay exact while stubbing. */
-  totalCount?: number | undefined;
   children: ReactNode;
 }) {
   const list = useRef<HTMLDivElement>(null);
@@ -219,8 +216,6 @@ export function SidebarCardResize({
   const [expandedForResize, setExpandedForResize] = useState(false);
   const isAway = useRef(away);
   isAway.current = away;
-  const totalCountRef = useRef(totalCount);
-  totalCountRef.current = totalCount;
   const windowLimit =
     windowable && !away && !expandedForResize && size !== ALL
       ? Math.max(size ?? DEFAULT_SIZE, DEFAULT_SIZE)
@@ -303,13 +298,11 @@ export function SidebarCardResize({
         if (rows.isConnected && !stop.current) apply(rows, saved.current);
       });
       // What the default would hide, after tiles round up to fill a line.
+      const totalRows = rows.querySelectorAll("[data-card-row]").length;
       const ends = stops(rows);
-      const effectiveTotal = Math.max(ends.length, totalCountRef.current ?? 0);
-      setTrims(effectiveTotal - shownAt(ends, DEFAULT_SIZE));
+      setTrims(totalRows - shownAt(ends, DEFAULT_SIZE));
       // Unclipped, as before the card is laid out, every row shows.
-      committed.current = rows.style.maxHeight
-        ? next
-        : rows.querySelectorAll("[data-card-row]").length;
+      committed.current = rows.style.maxHeight ? next : totalRows;
       setShown(next);
       const past = waitingPastEdge(rows);
       setWaiting((previous) =>
@@ -382,7 +375,7 @@ export function SidebarCardResize({
       if (isAway.current) return;
       const current = rows.querySelectorAll("[data-card-row]");
       track(current);
-      setCount(Math.max(current.length, totalCountRef.current ?? 0));
+      setCount(current.length);
       if (!stop.current) apply(rows, saved.current);
     };
     // Observers settle at most once a frame: resizing the sidebar reports a
@@ -856,7 +849,7 @@ function clip(
       let nextLine = list.scrollHeight;
       for (let i = open + 1; i < rows.length; i++) {
         const afterRow = rows[i];
-        if (!afterRow) continue;
+        if (!afterRow || afterRow.hasAttribute("data-card-stub")) continue;
         const afterTop =
           afterRow.getBoundingClientRect().top - top - slideOffset(afterRow);
         if (afterTop > outsideTop + 1) {
@@ -1022,9 +1015,7 @@ function waitingPastEdge(list: HTMLElement): Waiting {
       );
       if (!button || !needsYou(button)) return;
       seen.add(button.dataset.channelId ?? button.dataset.soloChannelId ?? "");
-      const indexed = row.querySelector<HTMLElement>("[data-card-row-index]");
-      const logical = indexed ? Number(indexed.dataset.cardRowIndex) : index;
-      if (Number.isFinite(logical) && logical > lowest) lowest = logical;
+      lowest = index;
     });
   return seen.size ? { count: seen.size, lowest } : none;
 }
@@ -1037,9 +1028,11 @@ function stops(list: HTMLElement) {
   const top = list.getBoundingClientRect().top - list.scrollTop;
   // A row sliding to a new place counts where it lands, not where the slide
   // has it now, so a live reorder never changes how many rows show.
-  const tops = [...list.querySelectorAll<HTMLElement>("[data-card-row]")].map(
-    (row) => row.getBoundingClientRect().top - top - slideOffset(row),
-  );
+  const tops = [
+    ...list.querySelectorAll<HTMLElement>(
+      "[data-card-row]:not([data-card-stub])",
+    ),
+  ].map((row) => row.getBoundingClientRect().top - top - slideOffset(row));
   const scrollHeight = list.scrollHeight;
   let monotonic = true;
   for (let i = 1; i < tops.length; i++) {

@@ -255,20 +255,24 @@ export const ChannelSidebarRows = memo(function ChannelSidebarRows({
   return (
     <div ref={container} className={styles.rows}>
       <AnimatePresence mode="popLayout" presenceAffectsLayout={false}>
-        {rows.map((child, index) => (
-          <ChannelRow
-            key={child.key}
-            animated={animated}
-            appear={mounted.current}
-            slide={animated && sameMembers}
-            index={index}
-            positions={positions}
-            hiding={animated && sameMembers && fading.has(String(child.key))}
-            onHidden={applyOrder}
-          >
-            {child}
-          </ChannelRow>
-        ))}
+        {rows.map((child, index) =>
+          "data-card-stub" in (child.props as Props) ? (
+            child
+          ) : (
+            <ChannelRow
+              key={child.key}
+              animated={animated}
+              appear={mounted.current}
+              slide={animated && sameMembers}
+              index={index}
+              positions={positions}
+              hiding={animated && sameMembers && fading.has(String(child.key))}
+              onHidden={applyOrder}
+            >
+              {child}
+            </ChannelRow>
+          ),
+        )}
       </AnimatePresence>
     </div>
   );
@@ -402,7 +406,7 @@ const ChannelRow = memo(
     }, [slide, index, present, positions]);
     const stopFade = useRef<(() => void) | undefined>(undefined);
     const initialized = useRef(false);
-    const fadeTarget = useRef<number | undefined>(undefined);
+    const fadeMode = useRef<"show" | "hide" | "exit" | undefined>(undefined);
     const safeToRemoveRef = useRef(safeToRemove);
     safeToRemoveRef.current = safeToRemove;
     const onHiddenRef = useRef(onHidden);
@@ -413,7 +417,7 @@ const ChannelRow = memo(
       () => () => {
         stopFade.current?.();
         stopFade.current = undefined;
-        fadeTarget.current = undefined;
+        fadeMode.current = undefined;
       },
       [],
     );
@@ -421,16 +425,16 @@ const ChannelRow = memo(
       const node = ref.current;
       if (!node) return;
       if (!present) {
-        if (fadeTarget.current === 0) return;
+        if (fadeMode.current === "exit") return;
         stopFade.current?.();
         stopFade.current = undefined;
-        fadeTarget.current = 0;
+        fadeMode.current = "exit";
         stopFade.current = fadeOpacity(
           node,
           0,
           animated ? fadeSeconds : 0,
           () => {
-            fadeTarget.current = undefined;
+            fadeMode.current = undefined;
             safeToRemoveRef.current?.();
           },
         );
@@ -440,31 +444,31 @@ const ChannelRow = memo(
         initialized.current = true;
         if (appear && animated) {
           node.style.opacity = "0";
-          fadeTarget.current = 1;
+          fadeMode.current = "show";
           stopFade.current = fadeOpacity(node, 1, fadeSeconds, () => {
-            fadeTarget.current = undefined;
+            fadeMode.current = undefined;
           });
         } else {
           const initialOpacity = hiding ? 0 : 1;
           node.style.opacity = String(initialOpacity);
-          fadeTarget.current = undefined;
+          fadeMode.current = undefined;
         }
         return;
       }
-      const nextTarget = hiding ? 0 : 1;
+      const nextMode = hiding ? "hide" : "show";
       // Avoid cancelling and restarting an in-flight fade to the same target
       // when sibling exits re-render AnimatePresence.
-      if (fadeTarget.current === nextTarget) return;
+      if (fadeMode.current === nextMode) return;
       stopFade.current?.();
       stopFade.current = undefined;
-      fadeTarget.current = nextTarget;
+      fadeMode.current = nextMode;
       if (hiding) {
         stopFade.current = fadeOpacity(
           node,
           0,
           animated ? fadeSeconds : 0,
           () => {
-            fadeTarget.current = undefined;
+            fadeMode.current = undefined;
             onHiddenRef.current(rowKeyRef.current);
           },
         );
@@ -474,7 +478,7 @@ const ChannelRow = memo(
           1,
           animated ? fadeSeconds : 0,
           () => {
-            fadeTarget.current = undefined;
+            fadeMode.current = undefined;
           },
         );
       }

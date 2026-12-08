@@ -36,6 +36,7 @@ import {
   type ReactElement,
   type ReactNode,
   type ComponentProps,
+  type Ref,
   type RefObject,
 } from "react";
 import { ChannelLifecycleMenu } from "./ChannelLifecycleMenu";
@@ -296,11 +297,14 @@ function useReleaseOnLeave(channelId: string | undefined, release: () => void) {
 }
 
 function StubRow({
+  ref,
   session,
   channelId,
   dm,
   onSelect,
 }: {
+  ref?: Ref<HTMLDivElement>;
+  "data-card-stub": "";
   session: RelaySession;
   channelId: string;
   dm: boolean;
@@ -309,13 +313,14 @@ function StubRow({
   const { ordinary } = useUnreadState(session, channelId, dm);
   return (
     <div
+      ref={ref}
       data-card-row=""
       data-card-stub=""
       data-card-clipped=""
       data-ordinary={ordinary ? "" : undefined}
       inert
       aria-hidden="true"
-      hidden
+      style={{ display: "none" }}
     >
       <button
         type="button"
@@ -356,32 +361,22 @@ function WindowedSectionRows<
       </ChannelSidebarRows>
     );
   }
-  // Keep full ChannelSidebarItem rows for visible items (0..windowLimit),
-  // any open/renaming/needs-you row, and lightweight inert stubs for hidden
-  // clipped rows past the edge so DOM identity, unread state, and indices
-  // remain exact while avoiding ~35 React components + ResizeObservers per hidden row.
+  // Keep full ChannelSidebarItem rows for visible items (0..windowLimit) and
+  // any open/renaming/held/needs-you row, and lightweight inert stubs for
+  // clipped rows past the edge in exact logical order so Option+Up/Down
+  // stepping, row counts, and kept-row identity never break.
   const fullPrefix = windowLimit + 1;
-  const fullRows: ReactElement[] = [...drafts];
-  const tailStubs: ReactElement[] = [];
+  const items: ReactElement[] = [...drafts];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     if (!row) continue;
-    if (i < fullPrefix) {
-      fullRows.push(renderRow(row));
-    } else if (keepIds.has(row.id) || needsYouIds.has(row.id)) {
-      fullRows.push(
-        <div
-          key={row.id}
-          data-card-row-index={i}
-          style={{ display: "contents" }}
-        >
-          {renderRow(row)}
-        </div>,
-      );
+    if (i < fullPrefix || keepIds.has(row.id) || needsYouIds.has(row.id)) {
+      items.push(renderRow(row));
     } else {
-      tailStubs.push(
+      items.push(
         <StubRow
           key={row.id}
+          data-card-stub=""
           session={session}
           channelId={row.id}
           dm={row.channelType === "dm"}
@@ -390,12 +385,7 @@ function WindowedSectionRows<
       );
     }
   }
-  return (
-    <>
-      <ChannelSidebarRows open={open}>{fullRows}</ChannelSidebarRows>
-      {tailStubs}
-    </>
-  );
+  return <ChannelSidebarRows open={open}>{items}</ChannelSidebarRows>;
 }
 
 export function ChannelInventory({
@@ -2839,6 +2829,9 @@ export function ChannelInventory({
                                 [
                                   !preserveSidebar ? current?.id : undefined,
                                   renamingChat,
+                                  movedId,
+                                  actingOn,
+                                  lifecycleDialog?.channel.id,
                                 ].filter((id): id is string => !!id),
                               )
                             }

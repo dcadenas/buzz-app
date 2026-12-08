@@ -495,7 +495,6 @@ export function SidebarSection({
                   card={sectionKey}
                   label={title}
                   windowable={false}
-                  totalCount={channelCount}
                 >
                   {children}
                 </ResizableRows>
@@ -510,7 +509,6 @@ export function SidebarSection({
             card={sectionKey}
             label={title}
             windowable={sectionKey !== "solo"}
-            totalCount={channelCount}
           >
             {children}
           </ResizableRows>
@@ -546,14 +544,12 @@ function ResizableRows({
   card,
   label,
   windowable = false,
-  totalCount,
   children,
 }: {
   scope: string;
   card: string;
   label: string;
   windowable?: boolean;
-  totalCount?: number | undefined;
   children: ReactNode;
 }) {
   const [size, resize, toggle, tidy] = useSidebarCardSize(scope, card);
@@ -568,7 +564,6 @@ function ResizableRows({
       onSeeMore={subnav && ((opener) => subnav.show(card, opener))}
       away={subnav?.card === card}
       windowable={windowable}
-      totalCount={totalCount}
     >
       {children}
     </SidebarCardResize>
