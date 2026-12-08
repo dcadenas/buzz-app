@@ -182,6 +182,12 @@ export const ChannelSidebarRows = memo(function ChannelSidebarRows({
   }, []);
   const ids: string[] = JSON.parse(order);
   const byId = new Map(children.map((child) => [String(child.key), child]));
+  const stubKeys = useRef<Set<string>>(new Set());
+  stubKeys.current = new Set(
+    children
+      .filter((child) => "data-card-stub" in (child.props as Props))
+      .map((child) => String(child.key)),
+  );
   const sameMembers =
     ids.length === children.length && ids.every((id) => byId.has(id));
   useLayoutEffect(() => {
@@ -210,11 +216,13 @@ export const ChannelSidebarRows = memo(function ChannelSidebarRows({
         const positions = new Map(next.map((id, index) => [id, index]));
         const displayed: string[] = JSON.parse(order);
         // Tiles glide to any slot; list rows fade over long jumps instead.
+        // Stubs bypass ChannelRow and never emit onHidden, so exclude them.
         const distant = inTiles(container.current)
           ? new Set<string>()
           : new Set(
               displayed.filter(
                 (id, index) =>
+                  !stubKeys.current.has(id) &&
                   Math.abs((positions.get(id) ?? index) - index) > 2,
               ),
             );

@@ -11,6 +11,7 @@ import {
   type FocusEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 
 const SidebarCardWindowContext = createContext<number | undefined>(undefined);
 /** Row cap for a clipped vertical sidebar card when idle; undefined means render full rows. */
@@ -524,7 +525,6 @@ export function SidebarCardResize({
             }}
             onDoubleClick={toggle}
             onKeyDown={(event) => {
-              if (windowLimit !== undefined) setExpandedForResize(true);
               const rows = list.current;
               if (!rows || event.altKey || event.ctrlKey || event.metaKey)
                 return;
@@ -534,6 +534,8 @@ export function SidebarCardResize({
               }
               if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
               event.preventDefault();
+              if (windowLimit !== undefined)
+                flushSync(() => setExpandedForResize(true));
               // Step one whole row (or tile line) from the size the card last
               // committed to, so presses during the glide each count and the
               // glide heads on from wherever the edge is. A pinned row doesn't
@@ -560,6 +562,8 @@ export function SidebarCardResize({
               const rows = list.current;
               if (event.button !== 0 || stop.current || !rows) return;
               event.preventDefault();
+              if (windowLimit !== undefined)
+                flushSync(() => setExpandedForResize(true));
               const { pointerId, clientY: startY } = event;
               // The drag moves the edge of the shown rows; a pinned row goes back
               // to its place until the card settles.
@@ -843,7 +847,11 @@ function clip(
     const outsideRect = outside.getBoundingClientRect();
     let openEnd: number;
     if (ends) {
-      openEnd = ends[open] ?? 0;
+      let nonStubIndex = 0;
+      for (let i = 0; i < open; i++) {
+        if (!rows[i]?.hasAttribute("data-card-stub")) nonStubIndex++;
+      }
+      openEnd = ends[nonStubIndex] ?? 0;
     } else {
       const outsideTop = outsideRect.top - top - slideOffset(outside);
       let nextLine = list.scrollHeight;

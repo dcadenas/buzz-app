@@ -19,6 +19,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -219,6 +220,8 @@ type ActivityPopoverEntry = Omit<ChannelActivityPopoverProps, "trigger"> & {
 
 type ActivityPopoverHost = {
   handle: PopoverHandle<string>;
+  /** Unattached handle for quiet rows so they never register in `handle`'s trigger map or remount when activity changes. */
+  idleHandle: PopoverHandle<string>;
   entries: Map<string, ActivityPopoverEntry>;
   triggerPointerType: { current: string | null };
   getPreviewId(): string | undefined;
@@ -269,6 +272,7 @@ export function ChannelActivityPopoverHost({
 }) {
   const [host] = useState<ActivityPopoverHost>(() => {
     const handle = createPopoverHandle<string>();
+    const idleHandle = createPopoverHandle<string>();
     const entries = new Map<string, ActivityPopoverEntry>();
     const triggerPointerType = { current: null as string | null };
     let previewId: string | undefined;
@@ -281,6 +285,7 @@ export function ChannelActivityPopoverHost({
       | undefined;
     return {
       handle,
+      idleHandle,
       entries,
       triggerPointerType,
       getPreviewId: () => previewId,
@@ -354,8 +359,18 @@ function SharedActivityPopover({ host }: { host: ActivityPopoverHost }) {
             ? details.trigger.id
             : activeId.current;
         const entry = triggerId ? host.entries.get(triggerId) : undefined;
+        const switchedTrigger =
+          !!activeId.current && !!triggerId && triggerId !== activeId.current;
+        const closeCurrentOnRefusal = () => {
+          if (!switchedTrigger) return;
+          const previous = activeId.current;
+          queueMicrotask(() => {
+            if (activeId.current === previous) close();
+          });
+        };
         if (next && (!entry?.hasActivity || !entry.present)) {
           details.cancel();
+          closeCurrentOnRefusal();
           return;
         }
         if (details.reason === "trigger-press") {
@@ -366,15 +381,13 @@ function SharedActivityPopover({ host }: { host: ActivityPopoverHost }) {
           host.triggerPointerType.current = null;
           if (mousePress) {
             details.cancel();
+            closeCurrentOnRefusal();
             return;
           }
         }
-        // A queued hover dismissal must not close a newer keyboard/touch opening.
-        if (
-          !next &&
-          details.reason === "trigger-hover" &&
-          pressedOpen.current
-        ) {
+        // Keep a keyboard/touch opening pinned against both hover dismissal and
+        // hover-switching onto another active row.
+        if (details.reason === "trigger-hover" && pressedOpen.current) {
           details.cancel();
           return;
         }
@@ -470,7 +483,7 @@ function HostedChannelActivityPopover({
   const unread = items.length + mentions.length;
   const hasActivity = unread > 0 || activeAgents.length > 0;
   const stale = unread > 0 && snapshot.freshness === "stale";
-  host.entries.set(triggerId, {
+  const entryRef = useRef<ActivityPopoverEntry>({
     session,
     channelId,
     channelName,
@@ -487,16 +500,34 @@ function HostedChannelActivityPopover({
     activeAgents,
     stale,
   });
-  useEffect(() => {
+  entryRef.current = {
+    session,
+    channelId,
+    channelName,
+    agents,
+    agentProfiles,
+    onOpenWorkingAgent,
+    onOpenAgentActivity,
+    onOpenThread,
+    onOpenMention,
+    present,
+    hasActivity,
+    items,
+    mentions,
+    activeAgents,
+    stale,
+  };
+  useLayoutEffect(() => {
+    host.entries.set(triggerId, entryRef.current);
     host.notifyEntryChange(triggerId);
   });
-  useEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    host.entries.set(triggerId, entryRef.current);
+    return () => {
       host.entries.delete(triggerId);
       host.closeIfActive(triggerId);
-    },
-    [host, triggerId],
-  );
+    };
+  }, [host, triggerId]);
   const isPreview = useSyncExternalStore(
     host.subscribePreview,
     () => host.getPreviewId() === triggerId,
@@ -505,7 +536,7 @@ function HostedChannelActivityPopover({
   return (
     <PopoverTrigger
       id={triggerId}
-      handle={host.handle}
+      handle={hasActivity ? host.handle : host.idleHandle}
       payload={triggerId}
       render={trigger}
       data-popup-preview={isPreview ? "" : undefined}

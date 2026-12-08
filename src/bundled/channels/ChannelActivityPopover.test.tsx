@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import { StrictMode } from "react";
 import {
   act,
   cleanup,
@@ -838,7 +839,7 @@ test("a press while there is no activity does not block the hover preview once a
   ).toBeVisible();
 });
 
-test("shared ChannelActivityPopoverHost serves multiple rows with hover preview and closes when activity clears", async () => {
+test("shared ChannelActivityPopoverHost works under StrictMode, closes hover preview across quiet rows, closes on clicking another active row, and keeps keyboard open pinned", async () => {
   const user = userEvent.setup();
   const listeners = new Set<() => void>();
   let studioSnapshot: ThreadActivitySnapshot = {
@@ -857,6 +858,22 @@ test("shared ChannelActivityPopoverHost serves multiple rows with hover preview 
     coverage: "observed",
     freshness: "observed",
   };
+  const betaSnapshot: ThreadActivitySnapshot = {
+    channelId: "beta",
+    items: [
+      {
+        channelId: "beta",
+        rootId: "thread-beta",
+        latestMessageId: "message-beta",
+        authorId: "alex",
+        createdAt: 2,
+        preview: "Beta unread",
+        unreadCount: 1,
+      },
+    ],
+    coverage: "observed",
+    freshness: "observed",
+  };
   const quietSnapshot: ThreadActivitySnapshot = {
     channelId: "quiet",
     items: [],
@@ -866,7 +883,11 @@ test("shared ChannelActivityPopoverHost serves multiple rows with hover preview 
   const session = {
     unread: {
       activity: (channelId: string) =>
-        channelId === "studio" ? studioSnapshot : quietSnapshot,
+        channelId === "studio"
+          ? studioSnapshot
+          : channelId === "beta"
+            ? betaSnapshot
+            : quietSnapshot,
       inbox: () => ({
         status: "ready" as const,
         items: [],
@@ -887,41 +908,83 @@ test("shared ChannelActivityPopoverHost serves multiple rows with hover preview 
     inboxFeed: settledFeed,
   } as unknown as RelaySession;
   render(
-    <ChannelActivityPopoverHost>
-      <ChannelActivityPopover
-        session={session}
-        channelId="studio"
-        channelName="Studio"
-        trigger={<Button>Studio</Button>}
-        onOpenThread={vi.fn()}
-        onOpenMention={vi.fn()}
-      />
-      <ChannelActivityPopover
-        session={session}
-        channelId="quiet"
-        channelName="Quiet"
-        trigger={<Button>Quiet</Button>}
-        onOpenThread={vi.fn()}
-        onOpenMention={vi.fn()}
-      />
-    </ChannelActivityPopoverHost>,
+    <StrictMode>
+      <ChannelActivityPopoverHost>
+        <ChannelActivityPopover
+          session={session}
+          channelId="studio"
+          channelName="Studio"
+          trigger={<Button>Studio</Button>}
+          onOpenThread={vi.fn()}
+          onOpenMention={vi.fn()}
+        />
+        <ChannelActivityPopover
+          session={session}
+          channelId="beta"
+          channelName="Beta"
+          trigger={<Button>Beta</Button>}
+          onOpenThread={vi.fn()}
+          onOpenMention={vi.fn()}
+        />
+        <ChannelActivityPopover
+          session={session}
+          channelId="quiet"
+          channelName="Quiet"
+          trigger={<Button>Quiet</Button>}
+          onOpenThread={vi.fn()}
+          onOpenMention={vi.fn()}
+        />
+      </ChannelActivityPopoverHost>
+    </StrictMode>,
   );
   const studio = screen.getByRole("button", { name: "Studio" });
+  const beta = screen.getByRole("button", { name: "Beta" });
   const quiet = screen.getByRole("button", { name: "Quiet" });
   expect(studio).toHaveAttribute("aria-expanded", "false");
   expect(quiet).toHaveAttribute("aria-expanded", "false");
 
+  // StrictMode mount keeps entries registered; hovering active -> quiet -> outside closes preview.
   await user.hover(studio);
-  const dialog = await screen.findByRole("dialog", {
+  const studioDialog = await screen.findByRole("dialog", {
     name: "Activity in Studio",
   });
-  expect(dialog).toBeVisible();
+  expect(studioDialog).toBeVisible();
   expect(studio).toHaveAttribute("data-popup-preview");
   expect(quiet).not.toHaveAttribute("data-popup-preview");
+  await user.hover(quiet);
+  await user.unhover(quiet);
+  await waitFor(() => expect(studioDialog).not.toBeInTheDocument());
 
+  // Keyboard-opened popup stays pinned when hovering another active row, and closes when clicking another active row.
+  studio.focus();
+  await user.keyboard("{Enter}");
+  const pinnedDialog = await screen.findByRole("dialog", {
+    name: "Activity in Studio",
+  });
+  expect(pinnedDialog).toBeVisible();
+  await user.hover(beta);
+  expect(
+    screen.getByRole("dialog", { name: "Activity in Studio" }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("dialog", { name: "Activity in Beta" }),
+  ).not.toBeInTheDocument();
+
+  await user.click(beta);
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "Activity in Studio" }),
+    ).not.toBeInTheDocument(),
+  );
+
+  // Clearing activity closes an open popup.
+  await user.hover(studio);
+  const closingDialog = await screen.findByRole("dialog", {
+    name: "Activity in Studio",
+  });
   studioSnapshot = { ...studioSnapshot, items: [] };
   act(() => {
     for (const listener of listeners) listener();
   });
-  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  await waitFor(() => expect(closingDialog).not.toBeInTheDocument());
 });
