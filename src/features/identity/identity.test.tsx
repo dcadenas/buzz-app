@@ -6581,6 +6581,37 @@ it("an invite link held when Buzz quits before a key exists comes back on the ne
   }
 });
 
+it("a kept community lasts a day from when its link was first held: a relaunch inside the day brings it back without extending it, and one after the day drops it", async () => {
+  const relay = landingRelay(design);
+  relay.info.resolve();
+  const real = Date.now.bind(Date);
+  const at = real() - HELD_COMMUNITY_TTL + 60 * 60 * 1000;
+  localStorage.setItem(HELD_KEY, JSON.stringify({ community: design, at }));
+  // A relaunch an hour before the day is up names it and keeps its time.
+  const daily = firstRunWithLinks();
+  expect(
+    await screen.findByRole("heading", { name: "Join this community" }),
+  ).toBeVisible();
+  expect(keptCommunity()).toEqual({ community: design, at });
+  daily.unmount();
+  daily.identity.dispose();
+  // The next one, past the day it was first held, drops it.
+  vi.spyOn(Date, "now").mockImplementation(() => real() + 2 * 60 * 60 * 1000);
+  try {
+    const late = firstRunWithLinks();
+    expect(await screen.findByRole("button", { name: SIGN_IN })).toBeVisible();
+    expect(
+      screen.queryByRole("heading", { name: "Join this community" }),
+    ).toBeNull();
+    expect(keptCommunity()).toBeNull();
+    expect(relay.relayCalls).toEqual(relay.lookup);
+    late.unmount();
+    late.identity.dispose();
+  } finally {
+    vi.mocked(Date.now).mockRestore();
+  }
+});
+
 it("a kept community a day old, dated ahead, malformed, or not a valid address, is removed at launch and opens nothing", async () => {
   const relay = landingRelay(design);
   relay.info.resolve();

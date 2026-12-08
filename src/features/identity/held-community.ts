@@ -8,15 +8,34 @@ import { communityDestination } from "../communities/destination";
  * and a community that needs one asks for it on Join.
  */
 const KEY = "buzz.first-run-held-community.v1";
-/** How long a kept community outlives the launch that held it. */
+/**
+ * How long a kept community is kept, from when its link was first held: the
+ * launches that bring it back don't extend it.
+ */
 export const HELD_COMMUNITY_TTL = 24 * 60 * 60 * 1000;
 
 export function holdCommunity(community: string, now = Date.now()) {
+  const at = heldSince(community, now);
   try {
-    localStorage.setItem(KEY, JSON.stringify({ community, at: now }));
+    localStorage.setItem(KEY, JSON.stringify({ community, at }));
   } catch {
     // Storage full or unavailable: the link is held for this launch only.
   }
+}
+
+/**
+ * When `community` was first held: the kept time while it is the community
+ * still kept, so a relaunch that brings it back doesn't start the day again;
+ * otherwise now.
+ */
+function heldSince(community: string, now: number) {
+  try {
+    const kept = keptEntry(localStorage.getItem(KEY) ?? "null");
+    if (kept?.community === community && usable(kept, now)) return kept.at;
+  } catch {
+    // Unreadable: held from now, replacing it.
+  }
+  return now;
 }
 
 export function releaseCommunity() {
