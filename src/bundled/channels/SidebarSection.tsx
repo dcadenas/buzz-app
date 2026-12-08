@@ -509,7 +509,7 @@ export function SidebarSection({
             scope={heightScope}
             card={sectionKey}
             label={title}
-            windowable
+            windowable={sectionKey !== "solo"}
             totalCount={channelCount}
           >
             {children}

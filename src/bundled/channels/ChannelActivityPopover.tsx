@@ -243,6 +243,7 @@ export function ChannelActivityPopover({
   const unread = items.length + mentions.length;
   const hasActivity = unread > 0 || activeAgents.length > 0;
   const triggerEl = useRef<HTMLElement | null>(null);
+  const popupEl = useRef<HTMLDivElement | null>(null);
   const openTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
@@ -353,7 +354,8 @@ export function ChannelActivityPopover({
         else if (origRef && typeof origRef === "object" && "current" in origRef)
           (origRef as { current: HTMLElement | null }).current = node;
       },
-      "aria-expanded": open && present ? true : undefined,
+      "aria-expanded": open && present ? "true" : "false",
+      "aria-haspopup": "dialog",
       "data-popup-open": open && present ? "" : undefined,
       "data-popup-preview": preview && open && present ? "" : undefined,
       onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
@@ -405,9 +407,15 @@ export function ChannelActivityPopover({
           onOpenChange={(next, details) => {
             if (
               !next &&
-              details.reason === "outside-press" &&
-              details.event?.target instanceof Node &&
-              triggerEl.current?.contains(details.event.target)
+              (details.reason === "outside-press" ||
+                details.reason === "focus-out") &&
+              ((details.event?.target instanceof Node &&
+                triggerEl.current?.contains(details.event.target)) ||
+                ("relatedTarget" in (details.event ?? {}) &&
+                  (details.event as FocusEvent).relatedTarget instanceof Node &&
+                  triggerEl.current?.contains(
+                    (details.event as FocusEvent).relatedTarget as Node,
+                  )))
             ) {
               details.cancel();
               return;
@@ -421,7 +429,9 @@ export function ChannelActivityPopover({
           }}
         >
           <PopoverPopup
+            ref={popupEl}
             anchor={triggerEl}
+            initialFocus={!preview}
             data-channel-activity=""
             side="right"
             align="start"
@@ -430,7 +440,10 @@ export function ChannelActivityPopover({
             padding="list"
             aria-label={`Activity in ${channelName}`}
             finalFocus={() =>
-              handoff.current ? false : (triggerEl.current ?? false)
+              !handoff.current &&
+              (!preview || !!popupEl.current?.contains(document.activeElement))
+                ? (triggerEl.current ?? false)
+                : false
             }
             onPointerEnter={() => {
               if (closeTimer.current !== undefined) {

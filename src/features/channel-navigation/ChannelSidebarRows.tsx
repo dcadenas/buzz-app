@@ -74,6 +74,31 @@ function fadeOpacity(
     return () => {};
   }
   const durationMs = durationSeconds * 1000;
+  if (typeof node.animate === "function") {
+    let cancelled = false;
+    const animation = node.animate([{ opacity: from }, { opacity: to }], {
+      duration: durationMs,
+      easing: "linear",
+      fill: "forwards",
+    });
+    void animation.finished.then(
+      () => {
+        if (cancelled) return;
+        node.style.opacity = String(to);
+        animation.cancel();
+        onDone?.();
+      },
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+      const progress = animation.effect?.getComputedTiming().progress;
+      if (typeof progress === "number" && Number.isFinite(progress)) {
+        node.style.opacity = String(from + (to - from) * progress);
+      }
+      animation.cancel();
+    };
+  }
   let frame = 0;
   let start: number | undefined;
   let cancelled = false;
