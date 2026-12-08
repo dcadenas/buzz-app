@@ -1006,52 +1006,6 @@ export const groups: Group[] = [
     ],
   },
   {
-    id: "delivery",
-    title: "Delivery states",
-    description:
-      "Feedback appears after the existing 10-second grace period. Accepted is not the same as confirmed in history; several pending states intentionally share the same copy.",
-    examples: [
-      ...(["sending", "accepted", "unknown", "failed", "seen"] as const).map(
-        (delivery) =>
-          single(
-            `delivery-${delivery}`,
-            delivery === "seen"
-              ? "Confirmed in history"
-              : delivery.charAt(0).toUpperCase() + delivery.slice(1),
-            delivery === "seen"
-              ? "Confirmed messages have no delivery notice."
-              : delivery === "failed" || delivery === "unknown"
-                ? "Retry is available. The demo retries locally and resets with the gallery."
-                : "Shown after the grace period with confirmation still outstanding.",
-            "I’ve sent the updated mockups.",
-            { delivery },
-          ),
-      ),
-      single(
-        "delivery-detail",
-        "Unconfirmed with details",
-        "Additional delivery context appears beside the retry action.",
-        "Please review when you have a moment.",
-        {
-          delivery: "unknown",
-          deliveryError:
-            "Connection interrupted. Reconnect to confirm delivery.",
-        },
-      ),
-      single(
-        "delivery-too-old",
-        "Too old to retry",
-        "A message refused as too old says so in place of Retry.",
-        "Can someone check the relay?",
-        {
-          delivery: "unknown",
-          deliveryError:
-            "Retry blocked: This event is too old to retry and was not found on the relay. Check the conversation before sending it again.",
-        },
-      ),
-    ],
-  },
-  {
     id: "activity",
     title: "Membership activity",
     description:

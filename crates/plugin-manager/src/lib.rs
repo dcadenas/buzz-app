@@ -210,6 +210,11 @@ pub struct HostProcess {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub agent_env: bool,
+    /// The caller's first argument is the program, looked up on the PATH it
+    /// starts with, and the rest are its arguments. Honored only in a bundled
+    /// plugin, with no other program source and no declared arguments.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chosen: bool,
 }
 /// A copy the host installs per version: `<dir>/<version>/<entry>` under
 /// Buzz's data folder for this OS, shared by every Buzz build on the computer.
@@ -350,21 +355,36 @@ impl std::fmt::Display for BuzzVersion {
         write!(f, "{}.{}.{}", self.0, self.1, self.2)
     }
 }
+/// Why plugin `name` cannot `action` on Buzz `app`, when its `min` is newer.
+fn needs_newer_buzz(
+    name: &str,
+    min: Option<&str>,
+    app: Option<BuzzVersion>,
+    action: &str,
+) -> Option<String> {
+    match (app, min.and_then(BuzzVersion::release)) {
+        (Some(app), Some(required)) if app < required => Some(format!(
+            "{name} needs Buzz {required} or later, and this is Buzz {app}. Update Buzz to {action} it."
+        )),
+        _ => None,
+    }
+}
 impl Manifest {
     /// Refuses a plugin that needs a newer Buzz than `app`. This is separate from
     /// `validate`, which also checks every installed plugin on each read: a plugin
     /// installed before a downgrade must not stop the others from loading.
     pub fn check_buzz_version(&self, app: Option<BuzzVersion>) -> Result<()> {
-        let required = self
-            .min_buzz_version
-            .as_deref()
-            .and_then(BuzzVersion::release);
-        match (app, required) {
-            (Some(app), Some(required)) if app < required => Err(format!(
-                "{} needs Buzz {required} or later, and this is Buzz {app}. Update Buzz to install it.",
-                self.name
-            )),
-            _ => Ok(()),
+        match needs_newer_buzz(&self.name, self.min_buzz_version.as_deref(), app, "install") {
+            Some(reason) => Err(reason),
+            None => Ok(()),
+        }
+    }
+    /// Refuses to run an installed plugin that needs a newer Buzz than `app`, as
+    /// after Buzz was downgraded. The installed copy is kept for when Buzz is updated.
+    fn check_buzz_version_to_run(&self, app: Option<BuzzVersion>) -> Result<()> {
+        match needs_newer_buzz(&self.name, self.min_buzz_version.as_deref(), app, "run") {
+            Some(reason) => Err(reason),
+            None => Ok(()),
         }
     }
     pub fn validate(&self) -> Result<()> {
@@ -525,6 +545,20 @@ impl Manifest {
                 {
                     return Err("Invalid host process declaration".into());
                 }
+                if process.chosen
+                    && (process.bundled
+                        || process.artifact.is_some()
+                        || process.managed.is_some()
+                        || !process.args.is_empty())
+                {
+                    return Err(
+                        "A chosen process takes its program and arguments from its caller alone"
+                            .into(),
+                    );
+                }
+                if process.chosen && !is_bundled(&self.id) {
+                    return Err("Only a bundled plugin can run a program its caller names".into());
+                }
             }
             let bundled_only = host.file_writes
                 || !host.private_folders.is_empty()
@@ -628,6 +662,8 @@ const BUILDERLAB_FI_ROUTES: &[&str] = &[
     "v1/buzz/known-communities/list",
     "v1/buzz/known-communities/add",
     "v1/buzz/known-communities/remove",
+    "list-oauth-extensions",
+    "delete-oauth-extension",
 ];
 /// The matching Builderlab API base path, or empty when unconfigured.
 pub const BUILDERLAB_API_BASE_PATH: &str = env!("BUZZ_BUILDERLAB_API_BASE_PATH");
@@ -1837,6 +1873,15 @@ impl Manager {
                 min_buzz_version: self.saved_min_buzz_version(&id, &p.current),
                 ..p.manifest
             };
+            // The frontend does not load a plugin the catalog reports an error for.
+            if error.is_none() {
+                error = needs_newer_buzz(
+                    &manifest.name,
+                    manifest.min_buzz_version.as_deref(),
+                    self.buzz_version,
+                    "run",
+                );
+            }
             plugins.push(PluginInfo {
                 manifest,
                 source: "external",
@@ -2278,7 +2323,17 @@ impl Manager {
         if !p.enabled || p.current != revision {
             return Err("Plugin was disabled or updated; refresh the catalog".into());
         }
-        self.artifact(id, revision, p.current_signature.as_ref())
+        let artifact = self.artifact(id, revision, p.current_signature.as_ref())?;
+        if let Err(reason) = artifact
+            .manifest
+            .check_buzz_version_to_run(self.buzz_version)
+        {
+            // A copy installed before Buzz saved the minimum beside it: save it now,
+            // so the catalog reports why and the frontend stops trying to load it.
+            let _ = self.save_min_buzz_version(&artifact.manifest, revision);
+            return Err(reason);
+        }
+        Ok(artifact)
     }
     pub fn recover(&self) -> Result<Catalog> {
         self.retire(Retire::All);
@@ -3436,6 +3491,40 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_process_is_bundled_only_with_no_other_program_source() {
+        let manifest = |id: &str, process: serde_json::Value| -> Manifest {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "name": "Example", "apiVersion": 1,
+                "host": {"processes": [process]}
+            }))
+            .unwrap()
+        };
+        let chosen = serde_json::json!({"id": "harness", "program": "harness", "chosen": true});
+        assert!(manifest("buzz.acp", chosen.clone()).validate().is_ok());
+        assert_eq!(
+            manifest("example.page", chosen)
+                .validate()
+                .unwrap_err()
+                .to_string(),
+            "Only a bundled plugin can run a program its caller names"
+        );
+        for extra in [
+            serde_json::json!({"bundled": true}),
+            serde_json::json!({"args": ["--flag"]}),
+            serde_json::json!({"managed": {"dir": "harness"}}),
+            serde_json::json!({"artifact": {"path": "/opt/harness", "sha256": "a".repeat(64)}}),
+        ] {
+            let mut process =
+                serde_json::json!({"id": "harness", "program": "harness", "chosen": true});
+            process
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            assert!(manifest("buzz.acp", process).validate().is_err());
+        }
+    }
+
+    #[test]
     fn validates_host_declarations_and_old_manifests() {
         let old: Manifest =
             serde_json::from_str(r#"{"id":"example.page","name":"Example","apiVersion":1}"#)
@@ -4402,8 +4491,7 @@ mod tests {
         // The catalog still reports it, from beside the artifact.
         assert_eq!(current.manifest.min_buzz_version.as_deref(), Some("1.4.0"));
 
-        // After an update to Buzz it installs, and a later downgrade still lists it:
-        // an installed manifest is not rechecked against the running Buzz.
+        // After an update to Buzz it installs.
         let newer = Manager::open(Some(temp.path().into()), "test", false)
             .unwrap()
             .with_buzz_version("1.5.0-beta.2");
@@ -4411,7 +4499,76 @@ mod tests {
         let updated = installed(&newer).unwrap();
         assert_ne!(updated.revision, first);
         assert_eq!(updated.manifest.min_buzz_version.as_deref(), Some("1.5.0"));
-        assert!(installed(&manager).is_some());
+        assert_eq!(updated.error, None);
+        newer.change("enable", "example.page").unwrap();
+        newer.module("example.page", &updated.revision).unwrap();
+    }
+
+    #[test]
+    fn after_a_downgrade_a_plugin_that_needs_a_newer_buzz_is_kept_but_not_run() {
+        let temp = tempfile::tempdir().unwrap();
+        let open = |version: &str| {
+            Manager::open(Some(temp.path().into()), "test", false)
+                .unwrap()
+                .with_buzz_version(version)
+        };
+        let source = temp.path().join("build");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("plugin.js"), "export function apply() {}").unwrap();
+        fs::write(
+            source.join("manifest.json"),
+            r#"{"id":"example.page","name":"Example","apiVersion":1,"minBuzzVersion":"1.5.0"}"#,
+        )
+        .unwrap();
+        sign_source(&source);
+        let newer = open("1.5.0");
+        newer.install(&source).unwrap();
+        let revision = newer
+            .change("enable", "example.page")
+            .unwrap()
+            .plugins
+            .into_iter()
+            .find(|plugin| plugin.manifest.id == "example.page")
+            .unwrap()
+            .revision;
+        let needs =
+            "Example needs Buzz 1.5.0 or later, and this is Buzz 1.4.2. Update Buzz to run it.";
+
+        let older = open("1.4.2");
+        let plugin = plugin_info(&older);
+        assert!(plugin.enabled);
+        assert_eq!(plugin.revision, revision);
+        assert_eq!(plugin.error.as_deref(), Some(needs));
+        assert_eq!(
+            older.module("example.page", &revision).err().as_deref(),
+            Some(needs)
+        );
+        assert_eq!(
+            older
+                .host_grants("example.page", &revision)
+                .err()
+                .as_deref(),
+            Some(needs)
+        );
+
+        // A copy installed before the minimum was saved beside it is refused when it
+        // loads, and from then on the catalog reports why.
+        fs::remove_file(older.min_buzz_version_path("example.page", &revision)).unwrap();
+        assert_eq!(plugin_info(&older).error, None);
+        assert_eq!(
+            older.module("example.page", &revision).err().as_deref(),
+            Some(needs)
+        );
+        assert_eq!(plugin_info(&older).error.as_deref(), Some(needs));
+
+        // Updating Buzz runs the same installed copy again. Dev builds check nothing.
+        for manager in [
+            open("1.5.0-preview.1"),
+            Manager::open(Some(temp.path().into()), "test", false).unwrap(),
+        ] {
+            assert_eq!(plugin_info(&manager).error, None);
+            manager.module("example.page", &revision).unwrap();
+        }
     }
 
     fn plugin_info(manager: &Manager) -> super::PluginInfo {

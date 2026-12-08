@@ -1,4 +1,5 @@
 import { afterEach, assert, expect, it, onTestFinished, vi } from "vitest";
+import { getPublicKey } from "nostr-tools";
 import { createRelaySession } from "./session";
 import {
   CapturedReadWouldWidenError,
@@ -670,8 +671,19 @@ it("the channel snapshot names the oldest unread message its timeline shows", as
     ["e", root.id, "", "reply"],
     ["broadcast", "1"],
   ]);
-  const first = message(h.alice, "room", "first top-level", 15);
-  const second = message(h.alice, "room", "second top-level", 16);
+  // These signed IDs begin with aa and ab, which Danish sorts in reverse.
+  const secret = new Uint8Array(32);
+  secret[31] = 3;
+  const author = { secret, pubkey: getPublicKey(secret) };
+  const first = message(author, "room", "fixture 409", 15);
+  const second = message(author, "room", "fixture 132", 15);
+  const danish = new Intl.Collator("da");
+  vi.spyOn(String.prototype, "localeCompare").mockImplementation(function (
+    this: string,
+    other: string,
+  ) {
+    return danish.compare(this, other);
+  });
   h.emit([second, first, broadcast]);
   expect(h.snapshot()).toMatchObject({
     observedCount: 4,

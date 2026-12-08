@@ -951,14 +951,15 @@ export type AgentAttention = Readonly<{
   interests(search?: string): readonly string[];
   watches(filter?: WatchFilter): readonly WatchSummary[];
   /** Replaces, or with `null` removes, one object; returns it as shown after
-   * the write. Throws an AttentionError when refused. */
+   * the write, and whether an object was at `slug` in the record the write
+   * was applied to. Throws an AttentionError when refused. */
   write(
     slug: string,
     value: AttentionValue | null,
     options: WriteOptions,
     /** Rechecked when the queued mutation is applied, including after token calculation. */
     check?: () => void,
-  ): Promise<Shown>;
+  ): Promise<Shown & Readonly<{ existed: boolean }>>;
 }>;
 export type { ClassifierOutcome } from "./classifier";
 export type {

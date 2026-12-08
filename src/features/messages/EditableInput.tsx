@@ -1982,6 +1982,29 @@ export function EditableInput({
         remove: () => commit(text),
       };
     };
+    // Edit → Copy stays enabled, so WebKit fires copy and cut with nothing
+    // selected. Cancelling without data leaves the system clipboard as it was
+    // (WebKit and Chromium only write a cancelled event's data when it has
+    // some) and skips WebKit's no-selection beep. Select All in an empty draft
+    // spans its one blank paragraph, which is nothing to copy either. A DOM
+    // range the editor hasn't adopted yet is adopted first, so copy keeps
+    // mentions and cut goes through an editor transaction.
+    const nothingToCopy = (event: ClipboardEvent) => {
+      if (
+        editor.state.selection.empty &&
+        editor.dom.ownerDocument.getSelection()?.isCollapsed === false
+      )
+        syncNativeSelection();
+      const { from, to, empty } = editor.state.selection;
+      const slice = editor.state.doc.slice(from, to).content;
+      const blankParagraph =
+        slice.childCount === 1 &&
+        slice.firstChild?.type === composerSchema.nodes.paragraph &&
+        !slice.firstChild.content.size;
+      if (!empty && !blankParagraph) return false;
+      event.preventDefault();
+      return true;
+    };
     const copySelection = (event: ClipboardEvent) => {
       const { from, to } = editor.state.selection;
       const content = editor.state.doc.slice(from, to, true).content;
@@ -2948,11 +2971,13 @@ export function EditableInput({
           },
           copy(_view, event) {
             if (copyTableText(event)) return true;
+            if (nothingToCopy(event)) return true;
             copySelection(event);
             return true;
           },
           cut(_view, event) {
             if (copyTableText(event)) return true;
+            if (nothingToCopy(event)) return true;
             flushTokens();
             copySelection(event);
             if (editable())

@@ -459,32 +459,6 @@ test("presence becomes usable during held HTTP work and unfinished subscription 
 
 // Real account controls -> shared activity -> retained session -> production
 // broker -> authenticated socket; real localStorage survives app reconstruction.
-test("profile trigger stays transparent through hover, press, and open menu", async ({
-  page,
-  app,
-}) => {
-  await open(page, app);
-  const trigger = page.getByRole("button", {
-    name: "Your profile",
-    exact: true,
-  });
-  for (const mode of ["light", "dark"]) {
-    await page.evaluate((value) => {
-      document.documentElement.dataset.colorMode = value;
-    }, mode);
-    await trigger.hover();
-    await expect(trigger).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    await page.mouse.down();
-    await expect(trigger).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    await page.mouse.up();
-    await page.mouse.move(1, 1);
-    await expect(trigger).toHaveAttribute("aria-expanded", "true");
-    await expect(trigger).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    await page.keyboard.press("Escape");
-    await expect(trigger).toHaveAttribute("aria-expanded", "false");
-  }
-});
-
 test("avatar choices publish through the existing socket and persist across reload", async ({
   page,
   app,

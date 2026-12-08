@@ -62,7 +62,7 @@ import type {
 import { createMediaPreparation, saveData } from "./media";
 import { relayDebug } from "./debug";
 import { clientMetrics } from "../developer/client-metrics";
-import { MessageClock } from "./message-order";
+import { compareIds, MessageClock } from "./message-order";
 import { yieldToHost } from "./yield";
 import { locate, SEEK_PAGE, type SeekRead } from "./history-seek";
 import type { WindowPage } from "./window";
@@ -292,7 +292,7 @@ function retainAbout(events: readonly RelayEvent[], ids: ReadonlySet<string>) {
 }
 /** Relay query order: time descending, then ID ascending at ties. */
 const newestFirst = (a: RelayEvent, b: RelayEvent) =>
-  b.created_at - a.created_at || a.id.localeCompare(b.id);
+  b.created_at - a.created_at || compareIds(a.id, b.id);
 /** Whether `event` sorts below `cursor` in relay order: unread by its page. */
 const belowCursor = (event: RelayEvent, cursor: WindowCursor) =>
   event.created_at < cursor.createdAt ||
@@ -2739,7 +2739,7 @@ export function createChannelStore(
                 tag(event, "d"),
             )
             .sort(
-              (a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id),
+              (a, b) => b.created_at - a.created_at || compareIds(a.id, b.id),
             );
           const last = members.at(-1);
           if (
@@ -2796,7 +2796,7 @@ export function createChannelStore(
               tag(event, "d"),
           )
           .sort(
-            (a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id),
+            (a, b) => b.created_at - a.created_at || compareIds(a.id, b.id),
           );
         for (const event of members) {
           const id = tag(event, "d");
@@ -3346,7 +3346,7 @@ export function createChannelStore(
       landed();
       // Relay query order is time descending, then ID ascending (also at ties).
       const last = [...page]
-        .sort((a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id))
+        .sort((a, b) => b.created_at - a.created_at || compareIds(a.id, b.id))
         .at(-1);
       if (
         !last ||
@@ -4842,7 +4842,7 @@ export function createChannelStore(
         if (event.tags.some((tag) => tag[0] === "h" && tag[1] === channelId))
           merged.set(event.id, event);
       const retained = [...merged.values()]
-        .sort((a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id))
+        .sort((a, b) => b.created_at - a.created_at || compareIds(a.id, b.id))
         .slice(0, 256);
       const preview = windows.has(channelId)
         ? tails.peek(channelId)?.preview

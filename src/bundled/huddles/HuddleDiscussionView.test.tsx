@@ -259,3 +259,74 @@ it("routes internal links and signed mentions while leaving unbound or edited na
   expect(chip()).toBeUndefined();
   expect(screen.getByText(/@Taylor/)).toBeTruthy();
 });
+
+it("opens a message's thread in place and returns to the room", () => {
+  const value = discussion("failed");
+  const agent = "cd".repeat(32);
+  const root = "ef".repeat(32);
+  assert(value.rows[0]);
+  value.rows[0] = {
+    ...value.rows[0],
+    id: root,
+    delivery: "seen",
+    replyCount: 1,
+    participants: [agent],
+    mentionNames: { [agent]: "Robin" },
+  };
+  const openThread = vi.fn();
+  const closeThread = vi.fn();
+  const view = (next: HuddleDiscussion) => (
+    <HuddleDiscussionView
+      discussion={next}
+      composer={<textarea aria-label="Message this Huddle" />}
+      older={() => {}}
+      retry={() => {}}
+      recover={() => {}}
+      openThread={openThread}
+      closeThread={closeThread}
+    />
+  );
+  const mounted = render(view(value));
+  fireEvent.click(screen.getByRole("button", { name: /View thread: 1 reply/ }));
+  expect(openThread).toHaveBeenCalledWith(root);
+  mounted.rerender(
+    view({
+      ...value,
+      thread: root,
+      rows: [{ ...value.rows[0], replyCount: 0, participants: [] }],
+    }),
+  );
+  const back = screen.getByRole("button", { name: "Back to Huddle chat" });
+  expect(document.activeElement).toBe(back);
+  expect(screen.getByRole("log", { name: "Thread messages" })).toBeTruthy();
+  expect(
+    screen.queryByRole("textbox", { name: "Message this Huddle" }),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: /View thread/ })).toBeNull();
+  fireEvent.click(back);
+  expect(closeThread).toHaveBeenCalledOnce();
+});
+
+it("leaves focus alone on mount and keeps thread recovery off the hidden composer", () => {
+  const outside = document.createElement("button");
+  document.body.append(outside);
+  outside.focus();
+  const value = discussion("failed");
+  const view = (next: HuddleDiscussion) => (
+    <HuddleDiscussionView
+      discussion={next}
+      composer={<textarea aria-label="Message this Huddle" />}
+      older={() => {}}
+      retry={() => {}}
+      recover={() => {}}
+    />
+  );
+  const mounted = render(view(value));
+  expect(document.activeElement).toBe(outside);
+  mounted.rerender(view({ ...value, thread: "ef".repeat(32) }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("log", { name: "Thread messages" }),
+  );
+  outside.remove();
+});

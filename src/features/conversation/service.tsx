@@ -125,6 +125,9 @@ export type Conversation = {
   registerCodeBlock(renderer: CodeBlockRenderer): void;
   actions: ContributionReader<MessageAction>;
   registerMessageAction(action: MessageAction): void;
+  /** `registerMessageAction` accepts `placement: "open"`. Absent on older
+   * hosts, which list such an action in the message menu instead. */
+  readonly messageOpenActions?: true;
   identityMarks: ContributionReader<IdentityMark>;
   registerIdentityMark(mark: IdentityMark): void;
   /** Lets a plugin keep messages a composer is about to publish; see `SendGate`. */
@@ -233,6 +236,7 @@ function validate(
 const settingsCardId = /^[a-z0-9][a-z0-9._-]{0,127}$/;
 
 export class ConversationService extends Service implements Conversation {
+  readonly messageOpenActions = true as const;
   readonly attachments;
   private readonly attachmentEntries;
   // An accessor defined in the constructor: it reads its caller's context, and
@@ -525,6 +529,11 @@ export class ConversationService extends Service implements Conversation {
       typeof value.ownsAttachment !== "function"
     )
       throw new Error("A message renderer's ownsAttachment must be a function");
+    if (
+      value.ownsSurface !== undefined &&
+      typeof value.ownsSurface !== "boolean"
+    )
+      throw new Error("A message renderer's ownsSurface must be a boolean");
     this.messageEntries.register(this.ctx, value);
   }
   registerAccessory(value: ComposerAccessory) {

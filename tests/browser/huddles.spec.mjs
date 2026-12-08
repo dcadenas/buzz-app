@@ -1806,6 +1806,10 @@ test("audio settings mirror device choices between compact and window controls",
     capsule.getByRole("button", { name: "Audio settings" }),
   ).toBeFocused();
 
+  expect(
+    await page.evaluate(() => window.huddleFixture.stats.audioDeviceRefreshes),
+  ).toBe(0);
+
   // Real layout: the native minimum width must retain all five controls at 125% text.
   await page.setViewportSize({ width: 408, height: 800 });
   await page.evaluate(() => {

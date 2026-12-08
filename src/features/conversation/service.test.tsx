@@ -51,6 +51,7 @@ it("registers both surfaces under the injecting plugin scope, removes and replac
     inject: ["conversation"],
     apply(ctx) {
       const conversation = ctx.conversation;
+      expect(conversation.messageOpenActions).toBe(true);
       expect(conversation.ui.MembersDialog).toBe(ChannelMembersDialog);
       expect(conversation.ui.GeneralAccess).toBe(ChannelGeneralAccess);
       expect(conversation.ui.DocumentEditor).toBe(DocumentEditor);
@@ -252,6 +253,46 @@ it("bundled Links registers, withdraws, and restores a fresh renderer", async ()
   await vi.waitFor(() => expect(h.service.links.snapshot()).toHaveLength(1));
   expect(h.service.links.snapshot()[0]).not.toBe(first);
   expect(h.service.links.snapshot()[0]?.revision).toBe("two");
+});
+
+it("accepts a boolean ownsSurface on a message renderer and rejects anything else", async () => {
+  const h = harness({
+    inject: ["conversation"],
+    apply(ctx) {
+      const base = { title: "Card", matches: () => true, component: Component };
+      for (const ownsSurface of ["true", 1, null, {}])
+        expect(() =>
+          ctx.conversation.registerMessage({
+            ...base,
+            id: "bad",
+            ownsSurface,
+          } as never),
+        ).toThrow("ownsSurface");
+      ctx.conversation.registerMessage({ ...base, id: "plain" });
+      ctx.conversation.registerMessage({
+        ...base,
+        id: "boxed",
+        ownsSurface: false,
+      });
+      ctx.conversation.registerMessage({
+        ...base,
+        id: "owned",
+        ownsSurface: true,
+      });
+    },
+  });
+  h.runtime.reconcile([h.plugin]);
+  await vi.waitFor(() =>
+    expect(
+      h.service.messages
+        .snapshot()
+        .map((entry) => [entry.id, entry.ownsSurface]),
+    ).toEqual([
+      ["plain", undefined],
+      ["boxed", false],
+      ["owned", true],
+    ]),
+  );
 });
 
 it("rejects a link renderer order that is neither a number nor a function", async () => {

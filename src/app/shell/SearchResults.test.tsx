@@ -1,7 +1,7 @@
 import { SEARCH_DEBOUNCE_MS } from "../../shared/search-debounce";
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { createRef, useState } from "react";
+import { createRef, type ReactNode, useState } from "react";
 import {
   act,
   cleanup,
@@ -25,6 +25,7 @@ import { localAgentsFixture } from "../../features/agents/local-testing";
 import { BestieConversationContext } from "./bestie-context";
 import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
 import { createRelaySession } from "../../features/relay/session";
+import { personKey } from "../../features/search/people-rank";
 import type { ChannelList } from "../../features/relay/contracts";
 import { eventDto, type RelayEvent } from "../../features/relay/events";
 import type { VerifiedProfileSink } from "../../features/relay/verified-profile";
@@ -9188,6 +9189,603 @@ it("lists people and your DMs with them as one People list, closest and most rec
         /You picked this before/,
       ),
     ).toBeInTheDocument();
+  } finally {
+    localStorage.clear();
+    cleanup();
+    owner.dispose();
+  }
+});
+
+it("keeps a DM with an archived person findable, marked Archived, after live people and never a remembered pick, offline or not", async () => {
+  const relay = keypair(),
+    viewer = keypair(),
+    live = keypair(),
+    gone = keypair();
+  const profiles = [
+    profile(live, { name: "Sam Live" }),
+    profile(gone, { name: "Sam Gone" }),
+  ];
+  const owner = createRelaySession({
+    ...scriptedTransport(viewer.pubkey, relay.pubkey).transport,
+    async query(filters) {
+      return profiles.filter((event) =>
+        filters.some((filter) => matchFilter(filter as Filter, event)),
+      );
+    },
+  });
+  const t = peopleSession(owner.session, [
+    { pubkey: live.pubkey, name: "Sam Live" },
+    { pubkey: gone.pubkey, name: "Sam Gone" },
+  ]);
+  const now = Math.floor(Date.now() / 1000);
+  const goneDm = {
+    id: "dm-gone",
+    name: "",
+    channelType: "dm" as const,
+    participants: [gone.pubkey],
+    lastActivityAt: now,
+  };
+  const base = t.session.channels.list();
+  const list = { ...base, channels: [...base.channels, goneDm] };
+  const known = { status: "ready" as const, archived: [gone.pubkey] };
+  const ensure = vi.fn(async () => {});
+  const session = {
+    ...t.session,
+    channels: { ...t.session.channels, list: () => list },
+    archives: { ...t.session.archives, snapshot: () => known, ensure },
+  } as typeof t.session;
+  const open = vi.fn();
+  const props = {
+    session,
+    onQueryChange: () => {},
+    input: createRef<HTMLInputElement>(),
+    pages: [],
+    openNewMessage: () => {},
+    openConversation: open,
+  };
+  const rows = () =>
+    within(screen.getByRole("group", { name: "People" })).getAllByRole(
+      "option",
+    );
+  try {
+    await owner.session.profiles.ensure([live.pubkey, gone.pubkey]);
+    // A newer pick of the archived DM neither leads nor shadows an older
+    // live pick, and opening the archived DM records no pick.
+    recordChoice("people-picks", "sa", personKey(live.pubkey));
+    recordChoice("people-picks", "s", "channel:dm-gone");
+    const search = (query: string) => (
+      <SearchResults {...props} usageScope="people-picks" query={query} />
+    );
+    const expectLiveFirst = () =>
+      waitFor(() => {
+        expect(rows().map((row) => row.textContent)).toEqual([
+          expect.stringMatching(/Sam Live.*Start a direct message$/),
+          expect.stringMatching(/Sam Gone.*Archived$/),
+        ]);
+        // The group's reason describes its first row, the live pick.
+        expect(
+          within(screen.getByRole("group", { name: "People" })).getByText(
+            /You picked this before/,
+          ),
+        ).toBeInTheDocument();
+      });
+    const mounted = render(search("sam"));
+    await expectLiveFirst();
+    // Opened under the live pick's text, it would replace that pick.
+    mounted.rerender(search("sa"));
+    await expectLiveFirst();
+    fireEvent.click(rows()[1] as HTMLElement);
+    expect(open).toHaveBeenCalledWith("dm-gone");
+    mounted.unmount();
+    render(search("sam"));
+    await expectLiveFirst();
+    cleanup();
+    // Blank suggestions read the archive list and mark the DM too.
+    ensure.mockClear();
+    render(search(""));
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole("option", { name: /Sam Gone/ })
+          .map((row) => row.textContent),
+      ).not.toHaveLength(0),
+    );
+    for (const row of screen.getAllByRole("option", { name: /Sam Gone/ }))
+      expect(row).toHaveTextContent(/Archived$/);
+    expect(ensure).toHaveBeenCalled();
+    cleanup();
+    // Offline, nothing reads the archive list.
+    ensure.mockClear();
+    render(
+      <SearchResults
+        {...props}
+        query=""
+        offline={<p>Only saved conversations are searched.</p>}
+      />,
+    );
+    expect(ensure).not.toHaveBeenCalled();
+  } finally {
+    localStorage.clear();
+    cleanup();
+    owner.dispose();
+  }
+});
+
+it("keeps an archived DM's exact name from heading People or lifting it above a live channel", async () => {
+  const relay = keypair(),
+    viewer = keypair(),
+    live = keypair(),
+    gone = keypair();
+  const profiles = [
+    profile(live, { name: "Alice Smith" }),
+    profile(gone, { name: "Alice" }),
+  ];
+  const owner = createRelaySession({
+    ...scriptedTransport(viewer.pubkey, relay.pubkey).transport,
+    async query(filters) {
+      return profiles.filter((event) =>
+        filters.some((filter) => matchFilter(filter as Filter, event)),
+      );
+    },
+  });
+  const t = peopleSession(owner.session, [
+    { pubkey: live.pubkey, name: "Alice Smith" },
+    { pubkey: gone.pubkey, name: "Alice" },
+  ]);
+  const base = t.session.channels.list();
+  const list = {
+    ...base,
+    channels: [
+      ...base.channels,
+      { id: "notes", name: "alice-notes", channelType: "stream" as const },
+      {
+        id: "dm-gone",
+        name: "",
+        channelType: "dm" as const,
+        participants: [gone.pubkey],
+        lastActivityAt: Math.floor(Date.now() / 1000),
+      },
+    ],
+  };
+  const known = { status: "ready" as const, archived: [gone.pubkey] };
+  const session = {
+    ...t.session,
+    channels: { ...t.session.channels, list: () => list },
+    archives: { ...t.session.archives, snapshot: () => known },
+  } as typeof t.session;
+  try {
+    await owner.session.profiles.ensure([live.pubkey, gone.pubkey]);
+    render(
+      <SearchResults
+        session={session}
+        query="alice"
+        onQueryChange={() => {}}
+        input={createRef()}
+        pages={[]}
+        openNewMessage={() => {}}
+        openConversation={() => {}}
+      />,
+    );
+    const people = await screen.findByRole("group", { name: "People" });
+    await waitFor(() =>
+      expect(
+        within(people)
+          .getAllByRole("option")
+          .map((row) => row.textContent),
+      ).toEqual([
+        expect.stringMatching(/Alice Smith.*Start a direct message$/),
+        expect.stringMatching(/Alice.*Archived$/),
+      ]),
+    );
+    expect(within(people).queryByText("Exact name")).toBeNull();
+    expect(within(people).getByText(/Name starts with it/)).toBeVisible();
+    const groups = () =>
+      screen
+        .getAllByRole("group")
+        .map((group) => group.getAttribute("aria-label"));
+    expect(groups().indexOf("Channels")).toBeGreaterThanOrEqual(0);
+    expect(groups().indexOf("Channels")).toBeLessThan(
+      groups().indexOf("People"),
+    );
+    // Alone in People, with Alice Smith archived too, it still follows the
+    // live channel.
+    cleanup();
+    const both = {
+      status: "ready" as const,
+      archived: [gone.pubkey, live.pubkey],
+    };
+    render(
+      <SearchResults
+        session={{
+          ...session,
+          archives: { ...session.archives, snapshot: () => both },
+        }}
+        query="alice"
+        onQueryChange={() => {}}
+        input={createRef()}
+        pages={[]}
+        openNewMessage={() => {}}
+        openConversation={() => {}}
+      />,
+    );
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("group", { name: "People" }))
+          .getAllByRole("option")
+          .map((row) => row.textContent),
+      ).toEqual([expect.stringMatching(/Alice.*Archived$/)]),
+    );
+    const alone = groups();
+    expect(alone.indexOf("Channels")).toBeGreaterThanOrEqual(0);
+    expect(alone.indexOf("Channels")).toBeLessThan(alone.indexOf("People"));
+  } finally {
+    cleanup();
+    owner.dispose();
+  }
+});
+
+it("keeps an unread DM with an archived person marked Archived beside its preview", async () => {
+  const relay = keypair(),
+    viewer = keypair(),
+    gone = keypair();
+  const discovery = [
+    profile(gone, { name: "Sam Gone" }),
+    metadata(relay, "pair", "pair", undefined, [["t", "dm"]]),
+    roster(relay, "pair", [viewer.pubkey, gone.pubkey]),
+    metadata(relay, "threaded", "threaded", undefined, [["t", "dm"]]),
+    roster(relay, "threaded", [viewer.pubkey, gone.pubkey]),
+  ];
+  let live: LiveCallbacks | undefined;
+  let journal: ReadJournal | undefined;
+  const owner = createRelaySession(
+    {
+      ...scriptedTransport(viewer.pubkey, relay.pubkey).transport,
+      readState: {
+        decode: async (events) => decodeReadState(events, viewer.secret),
+        sign: async (intent: ReadStateSigning) =>
+          signReadState(intent, viewer.secret),
+        publish: async () => {},
+      },
+      async query(filters) {
+        return discovery.filter((event) =>
+          filters.some((filter) => matchFilter(filter as Filter, event)),
+        );
+      },
+      subscribe(callbacks) {
+        live = callbacks;
+        return { update() {}, retry() {}, dispose() {} };
+      },
+    },
+    {
+      readStateFloor: () => 0,
+      readPublisherLock: async (_signal, work) => work(),
+      readStateStorage: {
+        capture: async () => structuredClone(journal),
+        close() {},
+        async update(change) {
+          journal = readJournal(change(journal), viewer.pubkey);
+          return journal;
+        },
+      },
+    },
+  );
+  const known = { status: "ready" as const, archived: [gone.pubkey] };
+  const session = {
+    ...owner.session,
+    archives: { ...owner.session.archives, snapshot: () => known },
+  } as typeof owner.session;
+  const props = {
+    session,
+    onQueryChange: () => {},
+    input: createRef<HTMLInputElement>(),
+    pages: [],
+    openNewMessage: () => {},
+    openConversation: () => {},
+  };
+  const rowsOf = (group: string) =>
+    within(screen.getByRole("group", { name: group })).getAllByRole("option");
+  try {
+    const mounted = render(<SearchResults {...props} query="" />);
+    await waitFor(() => expect(live).toBeDefined());
+    const root = message(viewer, "threaded", "Old question", 10);
+    act(() =>
+      live?.receive([
+        message(gone, "pair", "Late ping", 20),
+        root,
+        message(gone, "threaded", "Thread answer", 15, [
+          ["e", root.id, "", "reply"],
+        ]),
+      ]),
+    );
+    await waitFor(() =>
+      expect(rowsOf("Unread").map((row) => row.textContent)).toEqual([
+        expect.stringContaining("Archived · Late ping"),
+        // Unread only through a thread, it keeps the mark too.
+        expect.stringContaining("Archived · Sam Gone: Thread answer"),
+      ]),
+    );
+    mounted.rerender(<SearchResults {...props} query="sam" />);
+    await waitFor(() =>
+      expect(rowsOf("People")[0]).toHaveTextContent("Archived · Late ping"),
+    );
+  } finally {
+    cleanup();
+    owner.dispose();
+  }
+});
+
+it("treats a DM shown as an archived person as archived: beside an agent, in blank suggestions, alone in People, and while archives load", async () => {
+  const relay = keypair(),
+    viewer = keypair(),
+    live = keypair(),
+    gone = keypair(),
+    zoe = keypair(),
+    bot = keypair();
+  const profiles = [
+    profile(live, { name: "Sam Live" }),
+    profile(gone, { name: "Sam Gone" }),
+    profile(zoe, { name: "Zoe" }),
+    profile(bot, { name: "Helper", is_agent: true }),
+  ];
+  const owner = createRelaySession({
+    ...scriptedTransport(viewer.pubkey, relay.pubkey).transport,
+    async query(filters) {
+      return profiles.filter((event) =>
+        filters.some((filter) => matchFilter(filter as Filter, event)),
+      );
+    },
+  });
+  const t = peopleSession(owner.session, [
+    { pubkey: live.pubkey, name: "Sam Live" },
+  ]);
+  const now = Math.floor(Date.now() / 1000);
+  const dm = (id: string, participants: string[], lastActivityAt: number) => ({
+    id,
+    name: "",
+    channelType: "dm" as const,
+    participants,
+    lastActivityAt,
+  });
+  const base = t.session.channels.list();
+  const list = {
+    ...base,
+    channels: [
+      ...base.channels,
+      dm("dm-live", [live.pubkey], now - 600),
+      // An agent added to the archived person's DM goes unnamed beside them.
+      dm("dm-gone", [gone.pubkey, bot.pubkey], now),
+      dm("dm-zoe", [zoe.pubkey], now - 60),
+    ],
+  };
+  let known: { status: "ready" | "loading"; archived: string[] } = {
+    status: "ready",
+    archived: [gone.pubkey, zoe.pubkey],
+  };
+  const session = {
+    ...t.session,
+    channels: { ...t.session.channels, list: () => list },
+    archives: { ...t.session.archives, snapshot: () => known },
+  } as typeof t.session;
+  const props = {
+    session,
+    onQueryChange: () => {},
+    input: createRef<HTMLInputElement>(),
+    pages: [],
+    openNewMessage: () => {},
+    openConversation: () => {},
+  };
+  const rowsOf = (group: string) =>
+    within(screen.getByRole("group", { name: group }))
+      .getAllByRole("option")
+      .map((row) => row.textContent);
+  try {
+    await owner.session.profiles.ensure([
+      live.pubkey,
+      gone.pubkey,
+      zoe.pubkey,
+      bot.pubkey,
+    ]);
+    // Newer archived DMs follow the live one in blank suggestions.
+    const mounted = render(<SearchResults {...props} query="" />);
+    await waitFor(() =>
+      expect(rowsOf("Recents").slice(0, 3)).toEqual([
+        expect.stringMatching(/Sam Live/),
+        expect.stringMatching(/Sam Gone.*Archived/),
+        expect.stringMatching(/Zoe.*Archived/),
+      ]),
+    );
+    mounted.rerender(<SearchResults {...props} query="sam" />);
+    await waitFor(() =>
+      expect(rowsOf("People")).toEqual([
+        expect.stringMatching(/Sam Live/),
+        expect.stringMatching(/Sam Gone.*Archived$/),
+      ]),
+    );
+    // An archived exact name alone in People says so, though it ranks weak.
+    mounted.rerender(<SearchResults {...props} query="zoe" />);
+    await waitFor(() =>
+      expect(rowsOf("People")).toEqual([
+        expect.stringMatching(/Zoe.*Archived$/),
+      ]),
+    );
+    expect(
+      within(screen.getByRole("group", { name: "People" })).getByText(
+        /Exact name/,
+      ),
+    ).toBeVisible();
+    mounted.rerender(<SearchResults {...props} query="oe" />);
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("group", { name: "People" })).getByText(
+          /Part of a name/,
+        ),
+      ).toBeVisible(),
+    );
+    mounted.unmount();
+    // While archives load, an archived DM looks live, so opening it records
+    // no pick that could replace the live one.
+    recordChoice("people-picks", "sam", personKey(live.pubkey));
+    known = { status: "loading", archived: [] };
+    render(<SearchResults {...props} usageScope="people-picks" query="sam" />);
+    // Both its person row and its DM row, each opened in turn.
+    const people = await screen.findByRole("group", { name: "People" });
+    const gones = await within(people).findAllByRole("option", {
+      name: /Sam Gone/,
+    });
+    expect(gones).toHaveLength(2);
+    for (const row of gones) fireEvent.click(row);
+    cleanup();
+    known = { status: "ready", archived: [gone.pubkey, zoe.pubkey] };
+    render(<SearchResults {...props} usageScope="people-picks" query="sam" />);
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("group", { name: "People" })).getByText(
+          /You picked this before/,
+        ),
+      ).toBeVisible(),
+    );
+  } finally {
+    localStorage.clear();
+    cleanup();
+    owner.dispose();
+  }
+});
+
+it("records a person or DM pick once archive state is known, never offline, and a channel pick always", async () => {
+  const relay = keypair(),
+    viewer = keypair(),
+    gone = keypair(),
+    bot = keypair();
+  // The agent keeps the DM its own row beside the person's.
+  const profiles = [
+    profile(gone, { name: "Sam Gone" }),
+    profile(bot, { name: "Helper", is_agent: true }),
+  ];
+  const owner = createRelaySession({
+    ...scriptedTransport(viewer.pubkey, relay.pubkey).transport,
+    async query(filters) {
+      return profiles.filter((event) =>
+        filters.some((filter) => matchFilter(filter as Filter, event)),
+      );
+    },
+  });
+  const t = peopleSession(owner.session, [
+    { pubkey: gone.pubkey, name: "Sam Gone" },
+  ]);
+  const base = t.session.channels.list();
+  const list = {
+    ...base,
+    channels: [
+      ...base.channels,
+      {
+        id: "dm-gone",
+        name: "",
+        channelType: "dm" as const,
+        participants: [gone.pubkey, bot.pubkey],
+        lastActivityAt: Math.floor(Date.now() / 1000),
+      },
+      { id: "sam-ops", name: "sam-ops", channelType: "stream" as const },
+    ],
+  };
+  const sessionWith = (
+    archives: typeof t.session.archives | undefined,
+  ): typeof t.session =>
+    ({
+      ...t.session,
+      channels: { ...t.session.channels, list: () => list },
+      archives,
+    }) as typeof t.session;
+  const withStatus = (status: "unavailable" | "loading") => {
+    const known = { status, archived: [] };
+    return sessionWith({
+      ...t.session.archives,
+      snapshot: () => known,
+    } as typeof t.session.archives);
+  };
+  const scope = "pick-scope";
+  const keys = new Set([
+    personKey(gone.pubkey),
+    "channel:dm-gone",
+    "channel:sam-ops",
+  ]);
+  const picked = (text: string) => readSearchUsage(scope).pick(text, keys);
+  const open = (
+    session: typeof t.session,
+    query: string,
+    offline?: ReactNode,
+  ) =>
+    render(
+      <SearchResults
+        session={session}
+        onQueryChange={() => {}}
+        input={createRef<HTMLInputElement>()}
+        pages={[]}
+        openNewMessage={() => {}}
+        openConversation={() => {}}
+        usageScope={scope}
+        query={query}
+        offline={offline}
+      />,
+    );
+  // Clicks the DM row under "sa" and the person row under "sam".
+  const pickBoth = async (session: typeof t.session) => {
+    for (const [query, index] of [
+      ["sa", 0],
+      ["sam", 1],
+    ] as const) {
+      open(session, query);
+      const rows = await waitFor(() => {
+        const found = within(
+          screen.getByRole("group", { name: "People" }),
+        ).getAllByRole("option", { name: /Sam Gone/ });
+        expect(found).toHaveLength(2);
+        return found;
+      });
+      fireEvent.click(rows[index] as HTMLElement);
+      cleanup();
+    }
+  };
+  try {
+    await owner.session.profiles.ensure([gone.pubkey, bot.pubkey]);
+    for (const session of [withStatus("unavailable"), sessionWith(undefined)]) {
+      localStorage.clear();
+      await pickBoth(session);
+      expect(new Set([picked("sa"), picked("sam")])).toEqual(
+        new Set([personKey(gone.pubkey), "channel:dm-gone"]),
+      );
+      open(session, "sam");
+      expect(
+        within(await screen.findByRole("group", { name: "People" })).getByText(
+          /You picked this before/,
+        ),
+      ).toBeVisible();
+      cleanup();
+    }
+    // Offline the archive list is never read, so the saved DM records nothing.
+    localStorage.clear();
+    const offline = <p>Only saved conversations are searched.</p>;
+    open(withStatus("unavailable"), "sam", offline);
+    fireEvent.click(
+      await within(
+        await screen.findByRole("group", { name: "People" }),
+      ).findByRole("option", { name: /Sam Gone/ }),
+    );
+    cleanup();
+    expect(picked("sam")).toBeUndefined();
+    // A channel pick never waits on archives.
+    for (const [text, session, gate] of [
+      ["sam-o", withStatus("loading"), undefined],
+      ["sam-op", withStatus("unavailable"), offline],
+    ] as const) {
+      open(session, text, gate);
+      fireEvent.click(
+        await within(
+          await screen.findByRole("group", { name: "Channels" }),
+        ).findByRole("option", { name: /sam-ops/ }),
+      );
+      cleanup();
+      expect(picked(text)).toBe("channel:sam-ops");
+    }
   } finally {
     localStorage.clear();
     cleanup();

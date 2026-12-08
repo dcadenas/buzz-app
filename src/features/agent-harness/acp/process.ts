@@ -62,8 +62,8 @@ export const PROTECTED_ENV: Readonly<Record<string, null>> = {
   BUZZ_RELAY_URL: null,
 };
 
-/** Exit codes for a program that cannot be found or run, as `env` reports
- * them. */
+/** Exit codes for a program that cannot be found or run, as a launcher
+ * script's shell or `env` reports them. */
 const MISSING_CODES = new Set([126, 127]);
 
 type Wire = {
@@ -209,7 +209,9 @@ export class AcpProcess {
         else if (hooks.diagnoseStartup) earlyErrors.push(data);
       },
     }).catch((error: unknown) => {
-      throw /os error 2|no such file|not found/i.test(errorMessage(error))
+      throw /os error [23]\b|no such file|not found|cannot find the path/i.test(
+        errorMessage(error),
+      )
         ? missingError(hooks)
         : error;
     });
@@ -270,7 +272,8 @@ export class AcpProcess {
       // Rejects once it has exited or the time limit has passed; a caller
       // that must keep one still running takes it through `onProcess`.
       await acp.stop(STOP_TIMEOUT_MS);
-      // A program `env` cannot find or run exits before it answers.
+      // A launcher whose program can't be found or run exits before it
+      // answers.
       if (hooks.diagnoseStartup && MISSING_CODES.has(acp.code ?? 0))
         throw missingError(hooks);
       throw error;

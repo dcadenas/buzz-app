@@ -1,12 +1,15 @@
 # Docs
 
-Create live Markdown documents with people and agents. Docs is bundled with Buzz
-and off by default. Enable it in **Settings → Plugins → Manage plugins**.
+Create live Markdown documents with people and agents.
 
 ## Getting started
 
-Open Docs from the dock to create a document or find a doc you can access.
-The collection shows the docs you can read. Search by title or content.
+1. Open **Docs** from the sidebar.
+2. Choose **New doc** to start writing, or search by title or content to find a doc you can access.
+
+### Editing and sharing
+
+The collection shows the docs you can read.
 Loaded collections follow revisions and access changes.
 Revoked docs are removed. Docs in Trash stay out of ordinary agent lists and
 remain available through explicit reads, retained history and the **Show Trash**

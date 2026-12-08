@@ -44,7 +44,7 @@ version, nothing is promised across versions, and the author types are versioned
 `src/bundled/`.
 
 A plugin that needs a newer host can say so: a manifest's `minBuzzVersion` stops
-an older Buzz from installing it or updating to it (see the
+an older Buzz from installing it, updating to it or running it (see the
 [authoring guide](plugin-authoring-guide.md#contract-rules)).
 
 Some parts change less often than others:

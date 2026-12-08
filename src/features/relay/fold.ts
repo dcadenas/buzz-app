@@ -32,7 +32,7 @@ import {
   membershipChange,
 } from "./membership";
 import { reactionTarget } from "./reaction-target";
-import { compareMessages, eventMs } from "./message-order";
+import { compareIds, compareMessages, eventMs } from "./message-order";
 import { freezeArray } from "../../shared/freeze-array.ts";
 const HEX64 = /^[0-9a-f]{64}$/;
 
@@ -402,7 +402,7 @@ export function foldMessages(
         (item) =>
           item.kind === 40003 && byAuthor(item, event) && !deleted(item),
       )
-      .sort((a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id));
+      .sort((a, b) => b.created_at - a.created_at || compareIds(a.id, b.id));
     let content = edits[0]?.content ?? event.content;
     if (event.kind === 40002) {
       const body = objectBody(content);
@@ -650,9 +650,7 @@ export function groupReactions(
   return freezeArray(
     [...groups.values()]
       .filter((group) => group.events.length > 0)
-      .sort(
-        (a, b) => a.firstAt - b.firstAt || a.firstId.localeCompare(b.firstId),
-      )
+      .sort((a, b) => a.firstAt - b.firstAt || compareIds(a.firstId, b.firstId))
       .map(({ content, emoji, events }) =>
         Object.freeze({
           content,

@@ -13,7 +13,8 @@ use protection::ProcessProtection;
 
 use crate::credential_service::{CredentialService, Issued, ProtectedLaunch};
 use crate::host_command::{
-    effective_path, load_login_shell_environment, login_shell_environment, resolve_program,
+    effective_path, load_login_shell_environment, login_shell_environment, resolve_chosen,
+    resolve_program,
 };
 use crate::{with_manager, PluginManager};
 use buzzodz_plugins::{HostProcess, ProcessArtifact};
@@ -22,7 +23,7 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -447,6 +448,8 @@ pub(crate) async fn plugin_host_process_spawn<R: tauri::Runtime>(
     if args.len() > 256 || args.iter().any(|arg| arg.contains('\0')) {
         return Err("Invalid process arguments".into());
     }
+    let environment = env.unwrap_or_default();
+    let (declared, args) = chosen(declared, args, cwd.as_deref())?;
     let protected = protection.is_some();
     // A version names which managed copy to run, so it only goes with one.
     if version.is_some() != declared.managed.is_some() || (protected && version.is_some()) {
@@ -474,7 +477,12 @@ pub(crate) async fn plugin_host_process_spawn<R: tauri::Runtime>(
     };
     let resources = app.path().resource_dir().ok();
     let descriptor = at_home(declared.clone())?;
-    let launch_path = path.clone();
+    // A chosen program is found the way `env` would: on the PATH it starts with.
+    let launch_path = if declared.chosen {
+        child_path(&environment, &path, appimage_bundle().as_deref())?
+    } else {
+        path.clone()
+    };
     let store = controls.as_ref().map(|root| root.join("artifacts"));
     // Native engines can be hundreds of MB; read/hash/copy off the async runtime.
     let program = tauri::async_runtime::spawn_blocking(move || {
@@ -537,7 +545,6 @@ pub(crate) async fn plugin_host_process_spawn<R: tauri::Runtime>(
     } else {
         process_command(&program, helper.as_deref(), None, &declared.args, &args)
     };
-    let environment = env.unwrap_or_default();
     let secrets = secrets.unwrap_or_default();
     // Only a process that asks for the list touches the agent stores.
     let agent_env = if secrets.iter().any(|s| s == crate::agent_env::SECRET) {
@@ -754,11 +761,19 @@ pub(crate) fn remove_bundle_environment(command: &mut Command) {
 }
 
 pub(crate) fn set_host_path(command: &mut Command, path: &OsStr) {
-    match appimage_bundle().and_then(|bundle| without_bundle_paths(path, &bundle)) {
-        Some(Some(kept)) => command.env("PATH", kept),
-        Some(None) => command.env_remove("PATH"),
-        None => command.env("PATH", path),
+    match without_appimage(path, appimage_bundle().as_deref()) {
+        Some(path) => command.env("PATH", path),
+        None => command.env_remove("PATH"),
     };
+}
+
+/// The PATH a child gets from the host's `path`: less the entries in `bundle`,
+/// the AppImage this app runs from, and `None` when none are left.
+fn without_appimage(path: &OsStr, bundle: Option<&Path>) -> Option<OsString> {
+    match bundle.and_then(|bundle| without_bundle_paths(path, bundle)) {
+        Some(kept) => kept,
+        None => Some(path.to_owned()),
+    }
 }
 
 /// The mounted or extracted AppImage this app runs from: `APPDIR` only when
@@ -790,6 +805,72 @@ fn without_bundle_paths(value: &OsStr, appdir: &Path) -> Option<Option<OsString>
         .collect();
     let joined = std::env::join_paths(kept).ok()?;
     Some((!joined.is_empty()).then_some(joined))
+}
+
+/// A chosen process runs the program its caller names first, with the rest
+/// as its arguments; any other runs its declared program with all of them.
+fn chosen(
+    declared: HostProcess,
+    args: Vec<String>,
+    cwd: Option<&str>,
+) -> Result<(HostProcess, Vec<String>), String> {
+    if !declared.chosen {
+        return Ok((declared, args));
+    }
+    let (program, rest) = args
+        .split_first()
+        .filter(|(program, _)| !program.is_empty())
+        .ok_or("Name the program to start")?;
+    let path = Path::new(program);
+    let folders: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
+    // `C:tool` would run from Buzz's own folder on drive C, and on Windows any
+    // other colon in a bare name names a drive or a stream.
+    if (!path.has_root() && matches!(path.components().next(), Some(Component::Prefix(_))))
+        || (cfg!(windows) && !program.contains(folders) && program.contains(':'))
+    {
+        return Err("Use a program name or its full path".into());
+    }
+    // A path with a folder that isn't absolute starts from the child's
+    // working folder on every OS, never from Buzz's own.
+    let program = if program.contains(folders) && !path.is_absolute() {
+        let cwd = cwd.ok_or("A program with a folder needs a working folder")?;
+        expand_home(cwd)?
+            .join(program)
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        program.clone()
+    };
+    Ok((
+        HostProcess {
+            program,
+            ..declared
+        },
+        rest.to_vec(),
+    ))
+}
+
+/// The PATH a process gets from `set_environment`: its caller's, which on
+/// Windows may be spelled `Path`, else the host's `path`. A removed one is empty.
+/// Two spellings at once are refused, since either could win.
+fn child_path(
+    environment: &HashMap<String, Option<String>>,
+    path: &OsStr,
+    bundle: Option<&Path>,
+) -> Result<OsString, String> {
+    let named = |name: &str| {
+        if cfg!(windows) {
+            name.eq_ignore_ascii_case("PATH")
+        } else {
+            name == "PATH"
+        }
+    };
+    let mut found = environment.iter().filter(|(name, _)| named(name));
+    match (found.next(), found.next()) {
+        (Some(_), Some(_)) => Err("PATH is set more than once".into()),
+        (Some((_, value)), None) => Ok(value.as_deref().unwrap_or_default().into()),
+        (None, _) => Ok(without_appimage(path, bundle).unwrap_or_default()),
+    }
 }
 
 /// The verified target stays inside the MCP prefix and the same containment.
@@ -1240,6 +1321,15 @@ pub(crate) fn declared_process(
     if process.managed.is_some() && revision != "bundled" {
         return Err("Only a bundled plugin can run a managed copy".into());
     }
+    bundled_chooser(process, revision)
+}
+
+/// Only a bundled plugin's process may run a program its caller names. An
+/// install refuses such a manifest, so this backs that check up.
+fn bundled_chooser(process: HostProcess, revision: &str) -> Result<HostProcess, String> {
+    if process.chosen && revision != "bundled" {
+        return Err("Only a bundled plugin can run a program its caller names".into());
+    }
     Ok(process)
 }
 
@@ -1268,6 +1358,14 @@ fn program_path(
         let version = version.ok_or("A managed process needs a version")?;
         let root = crate::managed::root(&managed.dir)?;
         return crate::managed::program(&root, managed, &declared.program, version);
+    }
+    if declared.chosen {
+        return resolve_chosen(&declared.program, path).ok_or_else(|| {
+            format!(
+                "Could not start {}: not found on its PATH",
+                declared.program
+            )
+        });
     }
     if !declared.bundled {
         return Ok(resolve_program(&declared.program, path));

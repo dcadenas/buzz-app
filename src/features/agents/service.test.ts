@@ -14904,6 +14904,42 @@ it("answers a mention catch-up reads from while it listened, not one from before
     expect(run.mock.calls[0]?.[0]).toMatchObject({
       trigger: { type: "mention" },
     });
+    // Down for hours: only the last hour's mentions are answered.
+    const later = start + 3 * 60 * 60;
+    vi.setSystemTime(later * 1000);
+    history.push(
+      mention("hours ago", start + 120),
+      mention("an hour ago", later - 60 * 60 - 5),
+      mention("recent", later - 60),
+    );
+    recover();
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    await settle();
+    expect(heard(run)).toEqual(["new", "recent"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("passes over replayed mentions older than an hour", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const start = nowSeconds();
+    const { service, run, emit } = await setup({ identities: [echo] });
+    await service.save(bot, { attentionEnabled: true, attention: chat });
+    await settle();
+    const later = start + 2 * 60 * 60;
+    vi.setSystemTime(later * 1000);
+    const replayed = (content: string, created_at: number) =>
+      ownerMessage(channel, content, created_at, [["p", bot]]);
+    emit({
+      replay: true,
+      channelId: channel,
+      events: [replayed("stale", start + 200), replayed("fresh", later - 60)],
+    });
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(heard(run)).toEqual(["fresh"]);
   } finally {
     vi.useRealTimers();
   }
@@ -15421,6 +15457,67 @@ it("answers a replayed mention that waited for room as it arrived, though its ch
           delivery.trigger.event.id.startsWith("plaza"),
       ),
     ).toBeDefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("lets a stale replayed mention through a full mention lane without holding up the rest", async () => {
+  vi.useFakeTimers({ now: 1_000_000_000 });
+  try {
+    const { service, run, emit, attended } = await setup();
+    await service.create({ type: "example/echo", name: "Echo" });
+    await service.save(bot, {
+      attentionEnabled: true,
+      attention: {
+        "watch/plaza": {
+          type: "event",
+          interest_id: "default",
+          enabled: true,
+          since: 1,
+          channels: [plaza],
+          kinds: [7],
+        },
+      },
+    });
+    await vi.waitFor(() => expect([...attended].flat()).toContain(plaza));
+    const start = Math.floor(Date.now() / 1000);
+    // Two hours on, a mention from just after it started listening is stale.
+    vi.setSystemTime((start + 2 * 60 * 60) * 1000);
+    const now = Math.floor(Date.now() / 1000);
+    const addressed = (id: string, created_at: number) =>
+      event(id, {
+        pubkey: viewer,
+        created_at,
+        tags: [
+          ["h", channel],
+          ["p", bot],
+        ],
+      });
+    // Fresh mentions fill this minute's mention runs.
+    emit({
+      replay: true,
+      events: Array.from({ length: 60 }, (_, index) =>
+        addressed(`m${index}x`, now + 1),
+      ),
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    // A stale one needs no room, so the watch's event behind it is not held.
+    emit({
+      replay: true,
+      events: [
+        addressed("stale", start + 10),
+        event("plaza", {
+          pubkey: viewer,
+          created_at: now + 1,
+          kind: 7,
+          tags: [["h", plaza]],
+        }),
+      ],
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(woke(run)).toContain("plaza");
+    expect(woke(run)).not.toContain("stale");
   } finally {
     vi.useRealTimers();
   }
@@ -18618,6 +18715,28 @@ it("lets a run read and write its attention with expected-state tokens", async (
       { expected: shown.expected_state },
     ),
   ).rejects.toThrow(/^conflict:/);
+});
+
+it("says whether a remove found an object, from the record it applied to", async () => {
+  const { service, run, emit } = await setup();
+  await service.create({ type: "example/echo", name: "Echo" });
+  await service.save(bot, { attentionEnabled: true });
+  const { attention } = await handleOf(run, emit);
+  const shown = await attention.write(
+    "interest/spare",
+    { type: "interest", instructions: "Nothing." },
+    { expected: "object-v1:absent" },
+  );
+  const removed = await attention.write("interest/spare", null, {
+    expected: shown.expected_state,
+  });
+  expect(removed).toMatchObject({ result: "not-found", existed: true });
+  // A retry with the same token finds nothing there and still succeeds.
+  await expect(
+    attention.write("interest/spare", null, {
+      expected: shown.expected_state,
+    }),
+  ).resolves.toMatchObject({ result: "not-found", existed: false });
 });
 
 /** Valid tool channel ids for nonmember, cached and unknown metadata. */

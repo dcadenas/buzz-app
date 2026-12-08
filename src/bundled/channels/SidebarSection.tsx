@@ -217,6 +217,7 @@ export function SidebarSection({
   const nameEditor = rename?.editing && (
     <SectionNameEditor title={title} save={rename.save} stop={rename.stop} />
   );
+  const workspace = sectionKey.startsWith("group:");
   const headingActions = (
     <>
       {showMenu && (
@@ -232,7 +233,11 @@ export function SidebarSection({
               />
             )}
           />
-          <MenuPopup align="end" aria-label={`More actions for ${title}`}>
+          <MenuPopup
+            side={workspace ? "right" : "bottom"}
+            align={workspace ? "start" : "end"}
+            aria-label={`More actions for ${title}`}
+          >
             <SidebarViewMenuItems
               title={title}
               sort={sort}

@@ -9308,6 +9308,20 @@ it("accepts an emoji with Tab in a list item without nesting it, then Tab nests"
   expect(h.input()).toHaveFocus();
 });
 
+it("keeps a failed custom emoji preview to a glyph beside its shortcode label", async () => {
+  const h = mountEmojiTypeahead();
+  // Failed sources are remembered per URL; keep this one out of other tests.
+  h.setEmoji([{ shortcode: "party", url: "https://emoji.test/broken.png" }]);
+  h.fill(":party");
+  const option = await screen.findByRole("option", { name: ":party:" });
+  const image = option.querySelector("img");
+  if (!image) throw new Error("Emoji preview missing");
+  fireEvent.error(image);
+  expect(option.querySelector("img")).toBeNull();
+  expect(option.querySelector("svg")).toBeInTheDocument();
+  expect(option).toHaveTextContent(/^:party:$/);
+});
+
 it("types on after a custom shortcode as a separate word", async () => {
   const h = mountEmojiTypeahead();
   h.setEmoji([{ shortcode: "party", url: "https://emoji.test/party.png" }]);

@@ -87,6 +87,7 @@ import {
   checkedWrite,
   AttentionError,
   interestIds,
+  objectAt,
   show,
   watchSummaries,
   type ClassifierAvailability,
@@ -219,6 +220,9 @@ const SEEN_CHANNELS = 128;
  * each other. */
 const RATE_LIMIT = 60;
 const RATE_WINDOW_MS = 60_000;
+/** Seconds a mention stays worth answering once missed: catch-up and replay
+ * pass over older ones rather than answer stale asks. */
+const MISSED_MENTION_MAX_AGE = 60 * 60;
 /** How long catch-up waits for room in a full queue before it looks again. */
 const CATCH_UP_WAIT_MS = 1_000;
 /** Missed events one catch-up turn holds at most, and their most JSON
@@ -1825,7 +1829,19 @@ export class AgentRunners {
               ...this.before(runner, agent, event),
             ])
           : entry.done;
-        const heard = this.heard(runner, agent, event, addressable, done);
+        const all = this.heard(runner, agent, event, addressable, done);
+        // A replay's mentions are missed ones, as catch-up's are: past
+        // MISSED_MENTION_MAX_AGE they are passed over, before `takes`, so a
+        // stale one needs no room and holds nothing up.
+        const heard =
+          replay && event.created_at < seconds() - MISSED_MENTION_MAX_AGE
+            ? {
+                ...all,
+                triggers: all.triggers.filter(
+                  (trigger) => trigger.type !== "mention",
+                ),
+              }
+            : all;
         if (
           (heard.held && runner.held.size >= HELD_LIMIT) ||
           !this.takes(runner, heard.triggers)
@@ -2521,7 +2537,8 @@ export class AgentRunners {
    * goes to its watches a few at a time. Each watch they match gets one
    * job with all of its events, oldest first, so a long absence does not
    * cost a turn per message. One from before the listener started wakes only
-   * watches, so a mention from before the app listened is not answered late.
+   * watches, so a mention from before the app listened is not answered late;
+   * nor is one older than MISSED_MENTION_MAX_AGE.
    * A later one live would have heard, mentions too; catch-up may read it
    * before replay does, which then skips it as seen. Returns how many events
    * were taken, or 0 when an edit since ends the watches' pass: the next one
@@ -2591,11 +2608,13 @@ export class AgentRunners {
           done: new Set([...(fanning?.done ?? []), ...heard.discarded]),
         };
       }
-      const listened = event.created_at >= pass.community.connection.start;
+      const answerable =
+        event.created_at >= pass.community.connection.start &&
+        event.created_at >= seconds() - MISSED_MENTION_MAX_AGE;
       const triggers = heard.triggers.filter((trigger) =>
         trigger.type === "watch"
           ? !fanning?.done.has(trigger.slug) && this.missed(runner, trigger)
-          : !fanning && listened,
+          : !fanning && answerable,
       );
       if (heard.held) {
         if (!taken) this.fanOut(runner, agent, event, triggers, slug, skipped);
@@ -4899,11 +4918,13 @@ export class AgentRunners {
         ) => {
           // The token is checked against the newest saved record, in turn
           // with the other changes to it, so no change lands between.
+          let existed = false;
           const after = await this.host.change(
             key,
             async (before) => {
               lifetime.throwIfAborted();
               check?.();
+              existed = objectAt(before, slug, seconds()) !== null;
               const next = await checkedWrite(
                 before,
                 slug,
@@ -4968,7 +4989,7 @@ export class AgentRunners {
             },
             true,
           );
-          return show(after, slug, seconds());
+          return { ...(await show(after, slug, seconds())), existed };
         },
       },
       () => lifetime.throwIfAborted(),

@@ -61,6 +61,9 @@ export const test = base.extend({
   // Whether the first inline thread introduces itself; journeys skip it.
   threadIntro: [false, { option: true }],
   sidebarTour: [false, { option: true }],
+  // Headless browsers deny notifications, so any alert would raise the missed
+  // alert reminder over the page; journeys skip it unless they opt in.
+  missedAlertReminder: [false, { option: true }],
   profilePicture: ["", { option: true }],
   // The viewer profile's `tz`. The empty opt-out keeps launch from sharing the
   // browser's zone into it; null leaves the key out so launch shares one.
@@ -178,6 +181,7 @@ export const test = base.extend({
       threadPlacement,
       threadIntro,
       sidebarTour,
+      missedAlertReminder,
       profilePicture,
       profileTimeZone,
       readState,
@@ -2835,6 +2839,14 @@ export const test = base.extend({
             "1",
           );
         }, viewer);
+      if (!missedAlertReminder)
+        await page.addInitScript(() => {
+          // Shown in the far future, so even a journey's moved clock is within its week.
+          localStorage.setItem(
+            "buzz-notification-reminder.v1",
+            "8640000000000000",
+          );
+        });
       // The sidebar tour and grip tip stay away unless a journey opts in, so
       // test viewers see the new sidebar as a new account does. Only the
       // fixture's page: journeys that open their own check untouched storage.
@@ -3145,11 +3157,6 @@ export const test = base.extend({
           const guests = channelGuests.get(id) ?? new Set();
           guests.add(pubkey);
           channelGuests.set(id, guests);
-          lifecycleTime++;
-        },
-        renameChannel(id, name) {
-          expect(rosterIds).toContain(id);
-          renamedChannels.set(id, name);
           lifecycleTime++;
         },
         hideChannel(id) {

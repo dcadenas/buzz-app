@@ -220,6 +220,16 @@ test("all-platform releases preserve candidate isolation and read-only installer
       value("BUZZ_UPDATER_ENDPOINT", { release_version }),
       feed("stable-feed"),
     );
+  // Every updater build offers Stable and Beta (the preview feed).
+  assert.equal(value("BUZZ_UPDATER_CHANNELS", { candidates: true }), "");
+  for (const release_version of ["", "1.0.0"])
+    assert.deepEqual(
+      JSON.parse(value("BUZZ_UPDATER_CHANNELS", { release_version })),
+      [
+        { id: "stable", label: "Stable", endpoint: feed("stable-feed") },
+        { id: "beta", label: "Beta", endpoint: feed("preview-feed") },
+      ],
+    );
   assert.equal(workflow.env.RELEASE_VERSION, `\${{ inputs.release_version }}`);
 
   const downloads = jobs.publish.steps.filter((step) =>

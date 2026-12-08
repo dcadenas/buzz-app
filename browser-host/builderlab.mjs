@@ -542,7 +542,7 @@ export function createBuilderlab({
             ].includes(path)
           : apps
             ? /^\/v1\/agent\//.test(path)
-            : /^\/(?:v3\/beekeeper\/|v1\/buzz\/known-communities\/(?:list|add|remove)$)/.test(
+            : /^\/(?:v3\/beekeeper\/|v1\/buzz\/known-communities\/(?:list|add|remove)$|list-oauth-extensions$|delete-oauth-extension$)/.test(
                 path,
               ))
       )
@@ -554,6 +554,12 @@ export function createBuilderlab({
         )
       )
         throw new Error("Unsupported Builderlab method");
+      // These RPC routes take only a JSON POST, as the native grant allows.
+      if (
+        ["/list-oauth-extensions", "/delete-oauth-extension"].includes(path) &&
+        (method !== "POST" || url.search)
+      )
+        throw new Error("Unsupported Builderlab request");
       const headers = {
         Accept: "application/json",
         ...(apps

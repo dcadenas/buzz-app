@@ -101,6 +101,8 @@ export type NotificationSnapshot = Readonly<{
   platform: string;
   systemManaged: boolean;
   opensSettings: boolean;
+  /** An alert was dropped because the system denies notifications. */
+  reminder: boolean;
   developmentPaused: boolean;
 }>;
 
@@ -158,6 +160,7 @@ export class NotificationsService extends Service implements Notifications {
       platform: platform.label,
       systemManaged: platform.systemManaged ?? false,
       opensSettings: !!platform.openSettings,
+      reminder: false,
       developmentPaused: import.meta.env.VITE_BUZZ_NOTIFICATIONS_PAUSED === "1",
     });
     ctx.effect(() => {
@@ -400,6 +403,7 @@ export class NotificationsService extends Service implements Notifications {
     }
     return this.permissionRequest ?? Promise.resolve();
   }
+  dismissReminder = () => this.publish({ reminder: false });
   /** Returning to Buzz focuses its window, and that focus re-reads the status. */
   openSettings() {
     void this.platform.openSettings?.().catch(this.reportError);
@@ -657,8 +661,15 @@ export class NotificationsService extends Service implements Notifications {
         // Not yet asked holds the alert for an Allow, and so does a request
         // in flight: macOS reports its unanswered prompt as denied. An alert
         // never asks by itself.
-        if (permission !== "default" && !this.permissionRequest)
+        if (permission !== "default" && !this.permissionRequest) {
           this.pending.delete(item);
+          if (
+            permission === "denied" &&
+            !this.state.reminder &&
+            this.preferences.claimReminder()
+          )
+            this.publish({ reminder: true });
+        }
         return;
       }
       if (item.eligible() !== true) {

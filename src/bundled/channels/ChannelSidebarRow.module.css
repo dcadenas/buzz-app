@@ -61,12 +61,10 @@
     position: absolute;
     inset-inline-end: var(--sidebar-row-action-end);
     opacity: 0;
-  }
-  .row [data-channel-row-action] {
     pointer-events: none;
   }
   .row[data-row-action="channel"]:hover [data-channel-row-action],
-  .row[data-row-action="solo"] [data-solo-row-action]:hover,
+  .row[data-row-action="solo"]:hover [data-solo-row-action],
   .row[data-action-menu-open]
     :is([data-channel-row-action], [data-solo-row-action]),
   :where(html[data-keyboard-navigation])
@@ -80,8 +78,7 @@
   .row[data-action-menu-open] > [data-solo-shared] {
     visibility: hidden;
   }
-  .row[data-row-action="solo"]:has([data-solo-row-action]:hover)
-    > [data-solo-shared] {
+  .row[data-row-action="solo"]:hover > [data-solo-shared] {
     visibility: hidden;
   }
   html[data-keyboard-navigation]
@@ -98,7 +95,7 @@
      Shift with transform so hover triggers no layout pass. */
   :is(
     .row[data-row-action="channel"]:hover,
-    .row[data-row-action="solo"]:has([data-solo-row-action]:hover),
+    .row[data-row-action="solo"]:hover,
     html[data-keyboard-navigation] .row[data-row-action]:has(:focus-visible),
     .row[data-row-action][data-action-menu-open]
   ) {

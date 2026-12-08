@@ -321,6 +321,10 @@ export type MessageRenderer = Readonly<{
     attachment: ChannelMessage["attachments"][number],
   ): boolean;
   component: ComponentType<TargetOpener & { message: ChannelMessage }>;
+  /** True when the component is the whole message and draws its own surface:
+   * the host leaves out the message bubble's padding and fill, as it does for
+   * a diff. The bubble returns if the component fails and the text shows. */
+  ownsSurface?: boolean;
 }>;
 /** The message menu groups a message action can join. */
 export type MessageActionGroup = "primary" | "share" | "more";
@@ -334,8 +338,21 @@ export type MessageAction = Readonly<{
    * already visible message, such as after an asynchronous check settles. */
   subscribe?: (listener: () => void) => () => void;
   /** `menu` mounts inside the menu. `toolbar` uses a host icon button.
+   * `open` takes over the tap on a message row that opens its thread, such as
+   * a one-line thread title: the host mounts the component instead of
+   * opening the thread, and keeps Reply and the reply count opening the
+   * thread. The first matching `open` action by `order`, then contribution
+   * key, wins; it shows in no menu or toolbar there. Elsewhere it shows only
+   * at `openFallback`. Hosts that support it set
+   * `conversation.messageOpenActions`; older hosts list it in the menu.
    * Without a placement, the host adds a menu entry that opens the component. */
-  placement?: "menu" | "toolbar";
+  placement?: "menu" | "toolbar" | "open";
+  /** Where an `open` action shows on rows whose tap it does not claim, such
+   * as a title shown in full in its thread, a reply, or a title row another
+   * `open` action claims. `toolbar` uses a host icon button; `menuItem` adds
+   * a menu entry that opens the component, as an action without a placement
+   * does. Without it, the action shows nowhere on those rows. */
+  openFallback?: "toolbar" | "menuItem";
   /** Where the action sits in the message menu, beside the host's items:
    * `primary`, the first and most prominent group (mark as unread), `share`
    * (reply, forward, copy) or `more` (follow thread, pin, view activity),

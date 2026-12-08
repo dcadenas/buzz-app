@@ -702,6 +702,137 @@ it("draws a thread-title root as one line that opens its thread, and in full in 
     cleanup();
   }
 });
+it("lets a plugin action placed open claim a thread title's tap, and shows it at its fallback elsewhere", async () => {
+  const openThread = vi.fn();
+  const none: never[] = [];
+  const empty = { snapshot: () => none, subscribe: () => () => {} };
+  const owner = createRelaySession(null);
+  const session = owner.session;
+  const id = "ab".repeat(32);
+  const opener = (id: string, matches: boolean) => ({
+    id,
+    title: "Go to task",
+    key: `test.plugin/${id}`,
+    pluginId: "test.plugin",
+    revision: "one",
+    placement: "open" as const,
+    openFallback: "toolbar" as "toolbar" | "menuItem",
+    matches: () => matches,
+    component: ({ close }: { close(): void }) => (
+      <button type="button" onClick={close}>
+        task opened
+      </button>
+    ),
+  });
+  const title = {
+    ...row,
+    id,
+    content: "Fix the login test",
+    threadTitle: true as const,
+  };
+  const draw = (
+    actions: (ReturnType<typeof opener> & { order?: number })[],
+    shown: ChannelMessage = title,
+    layout: "timeline" | "thread" = "timeline",
+  ) => (
+    <MessageRow
+      row={shown}
+      layout={layout}
+      session={session}
+      profile={{ name: "Alex" }}
+      media={() => undefined}
+      onOpenLink={() => false}
+      day={false}
+      retry={undefined}
+      onOpenThread={openThread}
+      extensions={{
+        tools: empty,
+        inline: empty,
+        actions: { snapshot: () => actions, subscribe: () => () => {} },
+      }}
+    />
+  );
+  try {
+    const { rerender } = renderDom(draw([opener("open-task", true)]));
+    const line = screen.getByRole("button", {
+      name: /^Go to task: Thread by Alex: Fix the login test, /,
+    });
+    line.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(await screen.findByText("task opened")).toBeInTheDocument();
+    expect(openThread).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByText("task opened"));
+    // The line's tap is the open action's only place there: its toolbar
+    // fallback and the menu leave it out.
+    expect(screen.queryByRole("button", { name: "Go to task" })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "More message actions" }),
+    );
+    expect(await screen.findByRole("menu")).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Go to task" })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "View thread: 23 replies" }),
+    );
+    expect(openThread).toHaveBeenLastCalledWith(id, id);
+    // A second open action loses the claim by order, so it shows at its
+    // menu fallback while the first keeps the tap.
+    const second = {
+      ...opener("unarchive", true),
+      title: "Unarchive task",
+      order: 1,
+      openFallback: "menuItem" as const,
+    };
+    rerender(draw([second, opener("open-task", true)]));
+    expect(
+      screen.getByRole("button", { name: /^Go to task: Thread by Alex/ }),
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "More message actions" }),
+    );
+    expect(
+      await screen.findByRole("menuitem", { name: "Unarchive task" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "Go to task" })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    // A title in full in its thread, and a reply, claim no tap, so the
+    // action shows at its fallback.
+    rerender(draw([opener("open-task", true)], title, "thread"));
+    await userEvent.click(screen.getByRole("button", { name: "Go to task" }));
+    await userEvent.click(await screen.findByText("task opened"));
+    const reply = { ...row, id: "cd".repeat(32), threadRootId: id };
+    rerender(draw([opener("open-task", true)], reply, "thread"));
+    expect(screen.getByRole("button", { name: "Go to task" })).toBeVisible();
+    // A claim that stopped matching since the row drew opens the thread.
+    openThread.mockClear();
+    let current = true;
+    const stale = { ...opener("open-task", true), matches: () => current };
+    rerender(draw([stale]));
+    current = false;
+    await userEvent.click(
+      screen.getByRole("button", { name: /^Go to task: Thread by Alex/ }),
+    );
+    expect(openThread).toHaveBeenCalledWith(id, id);
+    expect(screen.queryByText("task opened")).toBeNull();
+    // Without a matching claim, the line opens the thread as before.
+    openThread.mockClear();
+    rerender(draw([opener("open-task", false)]));
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: /^Thread by Alex: Fix the login test, /,
+      }),
+    );
+    expect(openThread).toHaveBeenCalledWith(id, id);
+    expect(screen.queryByText("task opened")).toBeNull();
+  } finally {
+    cleanup();
+    owner.dispose();
+  }
+});
 it("leaves the title's author out of its line's repliers, but not a message's", () => {
   const props = {
     profile: { name: "Alex" },

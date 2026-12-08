@@ -60,6 +60,29 @@ export type InboxItem = Readonly<{
 export const hasUnread = (item: InboxItem) =>
   item.unreadCount > 0 || item.manual;
 
+/** DM rows target their channel. A muted non-DM row shows only its direct
+ * mention projection. */
+export function activityConversation(
+  item: InboxItem,
+  muted: ReadonlySet<string>,
+): InboxItem | undefined {
+  return item.target.kind === "channel" || !muted.has(item.channelId)
+    ? item
+    : item.mention;
+}
+
+/** How many conversations Activity counts as unread, with `muted` applied. */
+export function activityCount(
+  inbox: InboxSnapshot,
+  muted: ReadonlySet<string>,
+  allows: (channelId: string) => boolean = () => true,
+) {
+  return inbox.items.filter((item) => {
+    const visible = activityConversation(item, muted);
+    return !!visible && hasUnread(visible) && allows(item.channelId);
+  }).length;
+}
+
 /**
  * Whether a conversation needs you, and how much: the one rule every unread
  * cue in the sidebar reads. Only Activity's unread counts: a DM, a mention of

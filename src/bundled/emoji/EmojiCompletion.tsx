@@ -6,6 +6,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { ComposerCompletionProps } from "../../features/conversation/contracts";
+import { SmileyIcon } from "../../shared/design-system/icons";
 import { CustomEmoji } from "./CustomEmoji";
 import {
   exactEmoji,
@@ -178,6 +179,7 @@ export function EmojiCompletion({
           <CustomEmoji
             emoji={{ shortcode: item.shortcode, url: item.url }}
             media={session.media}
+            fallback={<SmileyIcon size={16} />}
           />
         ) : (
           <NativeEmojiPreview emoji={item.text} />

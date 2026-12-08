@@ -148,6 +148,7 @@ import {
 } from "./routes";
 import { AgentCardCreate } from "./AgentCardCreate";
 import { writeClipboardText } from "../../shared/clipboard";
+import { relativeTimestamp } from "../../shared/relative-timestamp";
 import { buzzLinkTarget } from "../../features/navigation/buzz-links";
 import type { ConversationExtensions } from "../../features/conversation/contracts";
 
@@ -1774,6 +1775,10 @@ function PeekIdentity({
 const host = (relay: string) => relay.replace(/^wss:\/\//, "");
 const sentence = (text: string) => text.replace(/\.?$/, ".");
 const LEGACY = "Buzz (Legacy)";
+const lastRun = (saved: string | undefined, now: number) => {
+  const at = Date.parse(saved ?? "");
+  return !Number.isNaN(at) && `Ran ${relativeTimestamp(at / 1000, now)}`;
+};
 
 /** The owner's teams with members `joinable` can add here: adding them gives
  * the team, which every community shares, its members here too. */
@@ -1903,9 +1908,23 @@ function ImportAgents({
   const chooseType = (id: string, key: string) =>
     setChosenTypes((last) => new Map(last).set(id, key));
   const labels = publicKeyLabels(found?.agents.map((a) => a.pubkey) ?? []);
+  // One label per agent, so counting and showing them can't disagree.
+  const now = Date.now() / 1000;
+  const runs = new Map(
+    found?.agents.map((a) => [a.pubkey, lastRun(a.lastStarted, now)]),
+  );
   const named = new Map<string, number>();
   for (const agent of found?.agents ?? [])
-    named.set(agent.name, (named.get(agent.name) ?? 0) + 1);
+    for (const key of [agent.name, `${agent.name}\n${runs.get(agent.pubkey)}`])
+      named.set(key, (named.get(key) ?? 0) + 1);
+  // Its last run tells it apart unless another of its name ran then too.
+  const apart = (agent: PortableAgent) => {
+    const run = runs.get(agent.pubkey);
+    return (
+      (named.get(`${agent.name}\n${run}`) === 1 && run) ||
+      labels.get(agent.pubkey)
+    );
+  };
   const setPort = (pubkey: string, state?: "queued" | "done") =>
     setPorts((last) => {
       const next = new Map(last);
@@ -2205,11 +2224,7 @@ function ImportAgents({
               key={agent.pubkey}
               agent={agent}
               community={agent.relay || undefined}
-              detail={[
-                LEGACY,
-                // Its key tells it apart only from one of the same name.
-                named.get(agent.name) !== 1 && labels.get(agent.pubkey),
-              ]
+              detail={[LEGACY, named.get(agent.name) !== 1 && apart(agent)]
                 .filter(Boolean)
                 .join(" · ")}
             >

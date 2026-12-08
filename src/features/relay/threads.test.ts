@@ -853,6 +853,17 @@ it("purges atomically on access loss, fences late results and allows explicit re
   const stale = await h.sent();
   const [window] = stale.filters;
   if (!window?.thread_window) throw new Error("Expected a thread window read");
+  expect(stale.filters).toEqual([
+    {
+      kinds: [40002, 9],
+      "#h": ["a"],
+      "#e": [root.id],
+      depth_limit: 100,
+      limit: 10,
+      include_aux: true,
+      thread_window: true,
+    },
+  ]);
   h.traffic.receive([roster(relay, "a", [], 11)]);
   expect(stale.signal?.aborted).toBe(true);
   expect(h.view.snapshot().root).toBeUndefined();

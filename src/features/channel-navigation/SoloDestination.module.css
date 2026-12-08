@@ -52,14 +52,16 @@
 .active {
   opacity: 0;
 }
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .menu [data-solo-row-action] {
     opacity: 0;
+    pointer-events: none;
   }
-  .menu [data-solo-row-action]:is(:hover, [aria-expanded="true"]),
-  .menu:is([data-context-menu-present], :has(:focus-visible))
+  .menu [data-solo-row-action][aria-expanded="true"],
+  .menu:is(:hover, [data-context-menu-present], :has(:focus-visible))
     [data-solo-row-action] {
     opacity: 1;
+    pointer-events: auto;
   }
 }
 .menu:is(

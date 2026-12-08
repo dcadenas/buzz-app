@@ -3292,7 +3292,7 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
 .message:is([data-actions-revealed], [data-thread-open]):not(.messageHighlight)
   > .messageBody
   > .messageContent
-  .messageBubble:not([data-emoji-only], [data-diff-only]):not(
+  .messageBubble:not([data-emoji-only], [data-unboxed]):not(
     :has(> .text > table:only-child),
     :has(> .text > table:first-child + .edited:last-child)
   ) {
@@ -3303,7 +3303,7 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
   )
   > .messageBody
   > .messageContent
-  .messageBubble:not([data-emoji-only], [data-diff-only]):not(
+  .messageBubble:not([data-emoji-only], [data-unboxed]):not(
     :has(> .text > table:only-child),
     :has(> .text > table:first-child + .edited:last-child)
   ) {
@@ -3464,7 +3464,7 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
 }
 /* Neutral content and unboxed renderers keep selection paired with their surface. */
 .messageBubble[data-emoji-only],
-.messageBubble[data-diff-only],
+.messageBubble[data-unboxed],
 .messageBubble .text :is(code, pre, .codeBlock, table),
 .messageBubble .spoiler[data-revealed="true"] {
   --selection-fill: var(--surface-text-selection);
@@ -3938,7 +3938,7 @@ html[data-keyboard-navigation] .audienceEntry:has(.audienceLine:focus-visible) {
     :has(
       > .messageBody
         > .messageContent
-        .messageBubble:not([data-emoji-only], [data-diff-only])
+        .messageBubble:not([data-emoji-only], [data-unboxed])
     )
   ),
   :has(
@@ -3985,7 +3985,7 @@ html[data-keyboard-navigation] .audienceEntry:has(.audienceLine:focus-visible) {
 .messageHighlight
   > .messageBody
   > .messageContent
-  .messageBubble:not([data-emoji-only], [data-diff-only]):not(
+  .messageBubble:not([data-emoji-only], [data-unboxed]):not(
     :has(> .text > table:only-child),
     :has(> .text > table:first-child + .edited:last-child)
   )::after {
@@ -4115,24 +4115,31 @@ html[data-keyboard-navigation]
 }
 
 /* A standalone renderer already owns its surface. Mixed prose keeps its bubble. */
-.messageBubble[data-diff-only],
+.messageBubble[data-unboxed],
 .messageBubble:has(> .text > table:only-child),
 .messageBubble:has(> .text > table:first-child + .edited:last-child) {
   padding: 0;
   background: transparent;
   color: var(--text-standard);
   --message-link: var(--text-link);
-  /* A table's reactions stay in the bubble, which is now see-through, so they
-     sit on the panel and drop your bubble's pairing. */
+  /* Reactions under a table or a renderer that owns its surface stay in the
+     bubble, which is now see-through, so they sit on the panel and drop your
+     bubble's pairing. */
   --reaction-surface: initial;
   --reaction-ink: initial;
   --reaction-self-surface: initial;
   --reaction-self-ink: initial;
-  /* An edited marker there sits on the panel too. */
+  /* An edited marker, mentions and state icons there sit on the panel too. */
   --message-metadata: initial;
+  --mention-fill: initial;
+  --mention-hover: initial;
+  --mention-text: initial;
+  --message-icon-subtle: initial;
+  --message-icon-success: initial;
+  --message-icon-categorical-purple: initial;
 }
 /* Unboxed renderers have no inner gutter for the reaction strip to outdent. */
-.message .messageBubble[data-diff-only] > .reactions,
+.message .messageBubble[data-unboxed] > .reactions,
 .message .messageBubble:has(> .text > table:only-child) > .reactions,
 .message
   .messageBubble:has(> .text > table:first-child + .edited:last-child)

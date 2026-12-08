@@ -659,3 +659,40 @@ it.each([
     ).toBeVisible();
   },
 );
+
+const harness = (chosen: boolean): PluginManifest => ({
+  ...manifest(false),
+  host: { processes: [{ id: "harness", program: "harness", chosen }] },
+});
+it("shows a chosen process as any program the plugin names", async () => {
+  render(<PluginAccessReview manifest={harness(true)} />);
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: /Start any program the plugin names/,
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByText(
+        /by name on PATH or by its path, with any arguments and standard input, using your account’s full access/,
+      ),
+    ).toBeVisible(),
+  );
+  expect(
+    screen.queryByText(/Allows further arguments/),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText("harness")).not.toBeInTheDocument();
+});
+it("counts choosing the program as changed access", () => {
+  render(
+    <PluginAccessReview
+      manifest={harness(true)}
+      previousManifest={harness(false)}
+    />,
+  );
+  expect(
+    within(
+      screen.getByRole("region", { name: "Changed declarations" }),
+    ).getByRole("button", { name: /Start any program the plugin names/ }),
+  ).toBeVisible();
+});

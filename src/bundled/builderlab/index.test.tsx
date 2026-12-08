@@ -1072,6 +1072,8 @@ it.for([
       result = { communities: [] };
     } else if (url.endsWith("/v1/buzz/communities/list")) {
       result = { communities: [], can_create: true };
+    } else if (url.endsWith("/list-oauth-extensions")) {
+      result = { extensions: [] };
     } else {
       throw new Error(`Unexpected Builderlab request ${url}`);
     }
@@ -1184,7 +1186,8 @@ it.for([
       // Sign-in also checks the account's linked Buzz identity, and the
       // account's community list follows through the same native session:
       // the complete list is read once. The card's Communities section reads
-      // the account's identity and its hosted communities.
+      // the account's identity and its hosted communities, and its connections
+      // are read once: opening Settings right after sign-in reuses that read.
       await userEvent.click(
         screen.getByRole("button", { name: "Back to Builderlab" }),
       );
@@ -1207,6 +1210,7 @@ it.for([
           "list",
           "list",
           "list-agents",
+          "list-oauth-extensions",
           "me",
           "me",
         ]),
@@ -2001,4 +2005,124 @@ it("uses one development-server login for the Settings account, hosting and remo
     await community.dispose();
   }
   expect(close).toHaveBeenCalled();
+});
+
+it("alerts on an expired connection and opens Connections from the alert", async () => {
+  vi.stubEnv("VITE_BUZZ_LIVE", "1");
+  vi.stubEnv("VITE_BUZZ_FEDERATED_IDENTITY", "0");
+  let receive: ((event: { data: string }) => void) | undefined;
+  vi.stubGlobal(
+    "EventSource",
+    class {
+      close = vi.fn();
+      set onmessage(value: typeof receive) {
+        receive = value;
+        queueMicrotask(() =>
+          receive?.({
+            data: JSON.stringify({
+              revision: "server-one",
+              pending: false,
+              auth: {
+                subject: "server-account",
+                email: "dev@example.com",
+                expiresAt: "2030",
+                capabilities: {},
+              },
+            }),
+          }),
+        );
+      }
+    },
+  );
+  const viewer = "01".repeat(32);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/relay/identity") return Response.json({ viewer });
+      if (url === "/api/builderlab/auth")
+        return Response.json({ auth: { expiresAt: "2030" } });
+      if (url.endsWith("/identity"))
+        return Response.json({ identity: { pubkey_hex: viewer } });
+      if (url.endsWith("/list"))
+        return Response.json({ communities: [], can_create: true });
+      if (url.endsWith("/request")) {
+        const { path } = JSON.parse(String(init?.body ?? "{}"));
+        return Response.json({
+          status: 200,
+          headers: {},
+          body: JSON.stringify(
+            path === "/list-oauth-extensions"
+              ? { extensions: [{ name: "jira", previously_connected: true }] }
+              : path.endsWith("/list-agents")
+                ? { status: 1, agents: [] }
+                : { communities: [] },
+          ),
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }),
+  );
+  const root = new Context();
+  const runtime = new PluginRuntime(root, async () => builderlab);
+  new HostService(root);
+  provideRecordedApps(root);
+  const cards = new SettingsCardsService(root);
+  new DecisionsService(root, localStorage);
+  new SpeechService(root, localStorage);
+  const community = communityFixture(null);
+  root.provide("relay", community.relay as never);
+  root.provide("navigation", { open: vi.fn() } as never);
+  const submit = vi.fn(async () => true);
+  root.provide("notifications", {
+    register: () => ({ submit }),
+    gate: () => () => {},
+    notifyWhileViewing: () => false,
+  } as never);
+  provideKnownCommunities(root, community.viewer);
+  provideAgents(root, community);
+  try {
+    runtime.reconcile([
+      {
+        manifest: { ...manifest, apiVersion: 1 },
+        source: "bundled",
+        revision: "bundled",
+        enabled: true,
+        previous: null,
+        reloadable: false,
+        error: null,
+      },
+    ]);
+    await waitFor(() => expect(submit).toHaveBeenCalled());
+    const [alert] = submit.mock.calls[0] as unknown as [
+      { title: string; target: unknown },
+    ];
+    expect(alert.title).toBe("Jira connection expired");
+    const card = cards.snapshot()[0];
+    if (!card) throw new Error("Missing Builderlab settings card");
+    const Card = card.component;
+    render(
+      <Card
+        active={() => true}
+        navigation={
+          {
+            entryId: "alert",
+            position: () => undefined,
+            savePosition: () => {},
+            target: alert.target,
+          } as never
+        }
+      />,
+    );
+    expect(
+      await screen.findByRole("button", { name: "Reconnect Jira" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Back to Builderlab" }),
+    ).toBeVisible();
+  } finally {
+    cleanup();
+    await runtime.dispose();
+    await root.fiber.dispose();
+    await community.dispose();
+  }
 });

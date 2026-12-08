@@ -291,6 +291,7 @@ test("context menus appear immediately and retain their source highlight through
           name: `Actions for ${name}`,
           exact: true,
         });
+        await source.hover();
         await overflow.click();
         await opened(menu);
         await expect(menu).not.toHaveAttribute("data-context-menu");

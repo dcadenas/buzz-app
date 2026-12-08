@@ -720,7 +720,8 @@ function IndependentRegionWorkspace(props: SoloWorkspaceProps) {
       />
       <MenuPopup
         aria-label={`Actions for ${title}`}
-        align="end"
+        side="right"
+        align="start"
         finalFocus={menuFinalFocus}
       >
         {menuContent}

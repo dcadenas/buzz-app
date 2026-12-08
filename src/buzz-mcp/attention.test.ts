@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   checkedWrite,
+  objectAt,
   interestIds,
   show,
   watchSummaries,
@@ -37,8 +38,9 @@ function agent(options: { classifier?: boolean; enabled?: boolean } = {}) {
     interests: (search) => interestIds(record, search),
     watches: (filter = {}) => watchSummaries(record, filter, now()),
     write: async (slug, value, write) => {
+      const existed = objectAt(record, slug, now()) !== null;
       record = await checkedWrite(record, slug, value, write, now());
-      return show(record, slug, now());
+      return { ...(await show(record, slug, now())), existed };
     },
   };
   let id = 0;
@@ -322,6 +324,50 @@ describe("the attention tools", () => {
       expected_state: interest.expected_state,
     });
     expect((await call("interest_list")).interests).toEqual([]);
+  });
+
+  it("says a remove succeeded, and a retried remove succeeds too", async () => {
+    const { call } = agent();
+    await call("interest_set", {
+      id: "triage",
+      instructions: "T.",
+      expected_state: ABSENT,
+    });
+    await call("watch_add", { ...asks, expected_state: ABSENT });
+    const watch = await call("watch_show", { id: "asks" });
+    const interest = await call("interest_show", { id: "triage" });
+    for (const result of ["removed", "absent"]) {
+      expect(
+        await call("watch_remove", {
+          id: "asks",
+          expected_state: watch.expected_state,
+        }),
+      ).toEqual({ classifier: "unavailable", result, expected_state: ABSENT });
+      expect(
+        await call("interest_remove", {
+          id: "triage",
+          expected_state: interest.expected_state,
+        }),
+      ).toEqual({ classifier: "unavailable", result, expected_state: ABSENT });
+    }
+    expect((await call("interest_list")).interests).toEqual([]);
+    // An id that never existed is absent, not removed.
+    expect(
+      (
+        await call("watch_remove", {
+          id: "asks2",
+          expected_state: watch.expected_state,
+        })
+      ).result,
+    ).toBe("absent");
+    // Only removing is forgiven: a stale token still cannot create.
+    await expect(
+      call("interest_set", {
+        id: "triage",
+        instructions: "T.",
+        expected_state: interest.expected_state,
+      }),
+    ).rejects.toThrow(/^conflict:/);
   });
 
   it("scopes watch writes to the Interest the agent works for", async () => {

@@ -3156,7 +3156,8 @@ export function ChannelInventory({
           }}
         >
           <MenuPopup
-            align="end"
+            side="right"
+            align="start"
             aria-label={activeActionsMenu?.label}
             finalFocus={() =>
               activeActionsMenu

@@ -190,7 +190,7 @@ export const ATTENTION_TOOLS: readonly Tool[] = [
   tool("interest_list", "Interest ids.", { search: str }),
   tool(
     "interest_remove",
-    "Remove an Interest that has no watches: once it has no remaining purpose, remove its watches, then it.",
+    'Remove an Interest that has no watches: once it has no remaining purpose, remove its watches, then it. Success returns result: "removed", or "absent" when nothing had that id (already removed, or no such id: check the id); both are success.',
     { id, expected_state: token },
     ["id", "expected_state"],
   ),
@@ -258,7 +258,7 @@ ${WRITES}`,
       ],
       [
         "watch_remove",
-        "Remove a watch whose purpose is complete, superseded, or no longer relevant.",
+        'Remove a watch whose purpose is complete, superseded, or no longer relevant. Success returns result: "removed", or "absent" when nothing had that id (already removed, or no such id: check the id); both are success.',
       ],
     ] as const
   ).map(([name, description]) =>
@@ -269,7 +269,7 @@ ${WRITES}`,
   ),
   tool(
     "watch_rearm",
-    "Arm a timer, also one that is off: its next occurrence is one interval after at (default now, never earlier), or for a schedule its next scheduled local time after at. Use it deliberately for a fresh deadline. It keeps its used occurrences and does not bypass expiration: a spent timer needs higher limits, which this takes too.",
+    "Arm a timer, also one that is off: its next occurrence is one interval after at (default now, never earlier), or for a schedule its next scheduled local time after at. Use it deliberately for a fresh deadline. It keeps its used occurrences and does not bypass expiration: a spent timer needs higher limits, which this takes too. For one more wake, set max_occurrences to used + 1 (watch_show gives used).",
     {
       id,
       interest: scope,
@@ -348,6 +348,13 @@ async function run(
       ...note(object),
     };
   };
+  /** A remove that succeeded says so: the show after it finds nothing, and
+   * an agent would read that "not-found" as a failure. "absent" says nothing
+   * was there, so a mistyped id is not taken for a removal. */
+  const removed = async (write: () => ReturnType<AgentAttention["write"]>) => {
+    const { existed, expected_state } = await write();
+    return { result: existed ? "removed" : "absent", expected_state };
+  };
   const scoped = text(args.interest);
   const watch = (key: string) => `watch/${required(args, key)}`;
   const options = () => ({
@@ -400,9 +407,11 @@ async function run(
     case "interest_list":
       return { interests: attention.interests(text(args.search)) };
     case "interest_remove":
-      return attention.write(`interest/${required(args, "id")}`, null, {
-        expected: required(args, "expected_state"),
-      });
+      return removed(() =>
+        attention.write(`interest/${required(args, "id")}`, null, {
+          expected: required(args, "expected_state"),
+        }),
+      );
     case "watch_add": {
       const interest = required(args, "interest");
       // As in Janet, adding never replaces: an existing watch is changed with
@@ -510,7 +519,7 @@ async function run(
       );
     }
     case "watch_remove":
-      return attention.write(watch("id"), null, options());
+      return removed(() => attention.write(watch("id"), null, options()));
     case "watch_show":
       return shown(attention.show(watch("id"), scoped));
     case "watch_list": {

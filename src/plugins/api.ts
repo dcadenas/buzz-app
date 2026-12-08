@@ -100,6 +100,9 @@ export type PluginManifest = Readonly<{
         envPresence?: readonly string[];
         envFolders?: readonly string[];
       }>;
+      /** Run the program the caller names first, found on the PATH it starts
+       * with. Honored only in a bundled plugin. */
+      chosen?: boolean;
     }>[];
     /** The plugin may serve MCP with `host.serveMcp`, including tools for
      * commands bound to an Attention source run. */

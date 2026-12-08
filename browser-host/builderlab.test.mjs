@@ -595,6 +595,35 @@ it.each([
   h.builderlab.signOut();
 });
 
+it.each([
+  { path: "/list-oauth-extensions", method: "POST", allowed: true },
+  { path: "/delete-oauth-extension", method: "POST", allowed: true },
+  { path: "/delete-oauth-extension", method: "GET", allowed: false },
+  { path: "/list-oauth-extensions?foo=bar", method: "POST", allowed: false },
+])(
+  "forwards connection route $method $path: $allowed",
+  async ({ path, method, allowed }) => {
+    const h = account({
+      "/list-oauth-extensions": () => Response.json({ extensions: [] }),
+      "/delete-oauth-extension": () => Response.json({}),
+    });
+    await signIn(h);
+    const count = h.requests.length;
+    const sent = h.builderlab.request(
+      { revision: h.builderlab.snapshot().revision, path, method, body: "{}" },
+      new AbortController().signal,
+    );
+    if (allowed) {
+      await expect(sent).resolves.toMatchObject({ status: 200 });
+      expect(h.requests).toHaveLength(count + 1);
+    } else {
+      await expect(sent).rejects.toThrow("Unsupported");
+      expect(h.requests).toHaveLength(count);
+    }
+    h.builderlab.signOut();
+  },
+);
+
 it("ends the shared session at its advertised expiry", async () => {
   const expires = new Date(Date.now() + 60_000).toISOString();
   const h = account({
