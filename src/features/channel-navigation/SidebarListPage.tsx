@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
-import { flushSync } from "react-dom";
 import styles from "./SidebarFrame.module.css";
 import "./sidebar-page-transition.css";
 
@@ -66,48 +65,47 @@ export function SidebarListPage({
 export function useSidebarPageTransition(
   viewport: RefObject<HTMLElement | null>,
 ) {
-  const running = useRef<ViewTransition | undefined>(undefined);
-  const revision = useRef(0);
+  const frameRef = useRef<number>(0);
 
   useLayoutEffect(
     () => () => {
-      revision.current++;
-      running.current?.skipTransition();
-      running.current = undefined;
+      if (frameRef.current) cancelAnimationFrame(frameRef.current);
+      frameRef.current = 0;
     },
     [],
   );
 
   return (direction: "forward" | "back", update: () => void) => {
-    const current = ++revision.current;
-    running.current?.skipTransition();
     const node = viewport.current;
-    if (
-      !node?.getClientRects().length ||
-      !document.startViewTransition ||
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ||
-      document.documentElement.hasAttribute("data-keyboard-navigation")
-    ) {
-      update();
-      return;
-    }
-    const root = document.documentElement;
-    const frame = node.closest<HTMLElement>("[data-sidebar-frame]");
-    node.dataset.sidebarPageSnapshot = "";
-    if (frame) frame.dataset.sidebarPageTransitioning = "";
-    root.dataset.sidebarPageDirection = direction;
-    const transition = document.startViewTransition(() => {
-      if (current === revision.current) flushSync(update);
+    const animate =
+      !!node?.getClientRects().length &&
+      !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches &&
+      !document.documentElement.hasAttribute("data-keyboard-navigation");
+    // Scoped GPU transform on the entering sidebar layer avoids document-global
+    // startViewTransition snapshots, flushSync stalls, and :root invalidation.
+    update();
+    if (!animate || !node) return;
+    if (frameRef.current) cancelAnimationFrame(frameRef.current);
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = 0;
+      const target =
+        direction === "forward"
+          ? node.querySelector<HTMLElement>("[data-sidebar-page]")
+          : node.querySelector<HTMLElement>(
+              ":scope > [data-sidebar-list-content]",
+            );
+      if (!target || typeof target.animate !== "function") return;
+      const fromX = direction === "forward" ? "20%" : "-12%";
+      target.animate(
+        [
+          { transform: `translate3d(${fromX}, 0, 0)`, opacity: 0.72 },
+          { transform: "translate3d(0, 0, 0)", opacity: 1 },
+        ],
+        {
+          duration: 180,
+          easing: "cubic-bezier(0.2, 0, 0, 1)",
+        },
+      );
     });
-    running.current = transition;
-    void transition.ready.catch(() => {});
-    const finish = () => {
-      if (running.current && running.current !== transition) return;
-      running.current = undefined;
-      delete node.dataset.sidebarPageSnapshot;
-      if (frame) delete frame.dataset.sidebarPageTransitioning;
-      delete root.dataset.sidebarPageDirection;
-    };
-    void transition.finished.then(finish, finish);
   };
 }

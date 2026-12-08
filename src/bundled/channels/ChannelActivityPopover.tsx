@@ -8,18 +8,21 @@ import { IconButton } from "../../shared/design-system/ui/IconButton";
 import { EnvelopeOpenIcon } from "../../shared/design-system/icons";
 import {
   PopoverRoot,
-  PopoverTrigger,
   PopoverPopup,
 } from "../../shared/design-system/ui/Popover";
+import { hoverOpenTiming } from "../../shared/design-system/ui/hoverIntent";
 import {
+  cloneElement,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
-  type ReactElement,
   type ComponentProps,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactElement,
 } from "react";
 import { selectProfiles } from "../../features/relay/profile-selection";
 import type { Profile } from "../../features/relay/contracts";
@@ -239,101 +242,231 @@ export function ChannelActivityPopover({
   const [preview, setPreview] = useState(false);
   const unread = items.length + mentions.length;
   const hasActivity = unread > 0 || activeAgents.length > 0;
+  const triggerEl = useRef<HTMLElement | null>(null);
+  const openTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const clearTimers = useCallback(() => {
+    if (openTimer.current !== undefined) {
+      clearTimeout(openTimer.current);
+      openTimer.current = undefined;
+    }
+    if (closeTimer.current !== undefined) {
+      clearTimeout(closeTimer.current);
+      closeTimer.current = undefined;
+    }
+  }, []);
+  useEffect(() => clearTimers, [clearTimers]);
   useEffect(() => {
-    if (!hasActivity && open) actions.current?.close();
-  }, [hasActivity, open]);
-  const stale = unread > 0 && snapshot.freshness === "stale";
-  // Row actions close through Base UI so its hover/press state resets; the
-  // sidebar trigger stays mounted after the navigation they start.
+    if (!hasActivity && open) {
+      clearTimers();
+      pressedOpen.current = false;
+      setPreview(false);
+      if (actions.current) actions.current.close();
+      else setOpen(false);
+    }
+  }, [hasActivity, open, clearTimers]);
+  const ensureProfiles = () => {
+    if (!unread) return;
+    void session.profiles
+      .ensure(
+        [
+          ...new Set(
+            [...mentions, ...items].map(
+              ({ authorId, workflowOwnerId }) => workflowOwnerId ?? authorId,
+            ),
+          ),
+        ],
+        "background",
+      )
+      .catch(() => {});
+  };
+  const openActivity = (asPreview: boolean) => {
+    if (!hasActivity || !present) return;
+    clearTimers();
+    pressedOpen.current = !asPreview;
+    setPreview(asPreview);
+    handoff.current = false;
+    setOpen(true);
+    ensureProfiles();
+  };
   const close = () => {
+    clearTimers();
+    pressedOpen.current = false;
+    setPreview(false);
     if (actions.current) actions.current.close();
     else setOpen(false);
   };
+  const scheduleHoverOpen = () => {
+    if (!hasActivity || !present) return;
+    if (closeTimer.current !== undefined) {
+      clearTimeout(closeTimer.current);
+      closeTimer.current = undefined;
+    }
+    if (open) return;
+    if (openTimer.current !== undefined) clearTimeout(openTimer.current);
+    openTimer.current = setTimeout(() => {
+      openTimer.current = undefined;
+      openActivity(true);
+    }, hoverOpenTiming.preview.delay);
+  };
+  const scheduleHoverClose = () => {
+    if (openTimer.current !== undefined) {
+      clearTimeout(openTimer.current);
+      openTimer.current = undefined;
+    }
+    if (!open || pressedOpen.current) return;
+    if (closeTimer.current !== undefined) clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(() => {
+      closeTimer.current = undefined;
+      if (!pressedOpen.current) close();
+    }, hoverOpenTiming.preview.closeDelay);
+  };
+  const triggerProps = trigger.props as {
+    ref?: unknown;
+    onPointerDown?:
+      | ((event: ReactPointerEvent<HTMLElement>) => void)
+      | undefined;
+    onPointerEnter?:
+      | ((event: ReactPointerEvent<HTMLElement>) => void)
+      | undefined;
+    onPointerMove?:
+      | ((event: ReactPointerEvent<HTMLElement>) => void)
+      | undefined;
+    onPointerLeave?:
+      | ((event: ReactPointerEvent<HTMLElement>) => void)
+      | undefined;
+    onMouseEnter?: ((event: ReactMouseEvent<HTMLElement>) => void) | undefined;
+    onMouseLeave?: ((event: ReactMouseEvent<HTMLElement>) => void) | undefined;
+    onClick?: ((event: ReactMouseEvent<HTMLElement>) => void) | undefined;
+  };
+  const renderedTrigger = cloneElement(
+    trigger as ReactElement<Record<string, unknown>>,
+    {
+      ref: (node: HTMLElement | null) => {
+        triggerEl.current = node;
+        const origRef = triggerProps.ref;
+        if (typeof origRef === "function") origRef(node);
+        else if (origRef && typeof origRef === "object" && "current" in origRef)
+          (origRef as { current: HTMLElement | null }).current = node;
+      },
+      "aria-expanded": open && present ? true : undefined,
+      "data-popup-open": open && present ? "" : undefined,
+      "data-popup-preview": preview && open && present ? "" : undefined,
+      onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+        triggerPointerType.current = event.pointerType;
+        triggerProps.onPointerDown?.(event);
+      },
+      onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => {
+        if (event.pointerType !== "touch") scheduleHoverOpen();
+        triggerProps.onPointerEnter?.(event);
+      },
+      onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
+        if (event.pointerType !== "touch" && hasActivity && !open)
+          scheduleHoverOpen();
+        triggerProps.onPointerMove?.(event);
+      },
+      onPointerLeave: (event: ReactPointerEvent<HTMLElement>) => {
+        if (event.pointerType !== "touch") scheduleHoverClose();
+        triggerProps.onPointerLeave?.(event);
+      },
+      onMouseEnter: (event: ReactMouseEvent<HTMLElement>) => {
+        scheduleHoverOpen();
+        triggerProps.onMouseEnter?.(event);
+      },
+      onMouseLeave: (event: ReactMouseEvent<HTMLElement>) => {
+        scheduleHoverClose();
+        triggerProps.onMouseLeave?.(event);
+      },
+      onClick: (event: ReactMouseEvent<HTMLElement>) => {
+        triggerProps.onClick?.(event);
+        const mousePress =
+          triggerPointerType.current === "mouse" && event.detail > 0;
+        triggerPointerType.current = null;
+        if (!hasActivity || mousePress) return;
+        if (open && pressedOpen.current) close();
+        else openActivity(false);
+      },
+    },
+  );
+  const stale = unread > 0 && snapshot.freshness === "stale";
+  const isOpen = open && present;
   return (
-    <PopoverRoot
-      modal={false}
-      open={open && present}
-      actionsRef={actions}
-      onOpenChange={(next, details) => {
-        if (next && !hasActivity) return details.cancel();
-        if (details.reason === "trigger-press") {
-          const mousePress =
-            triggerPointerType.current === "mouse" &&
-            details.event instanceof MouseEvent &&
-            details.event.detail > 0;
-          triggerPointerType.current = null;
-          if (mousePress) {
-            details.cancel();
-            return;
-          }
-        }
-        // A queued hover dismissal must not close a newer keyboard/touch opening.
-        if (
-          !next &&
-          details.reason === "trigger-hover" &&
-          pressedOpen.current
-        ) {
-          details.cancel();
-          return;
-        }
-        pressedOpen.current = next && details.reason === "trigger-press";
-        setPreview(next && details.reason === "trigger-hover");
-        setOpen(next);
-        if (next) handoff.current = false;
-        if (next && unread)
-          void session.profiles
-            .ensure(
-              [
-                ...new Set(
-                  [...mentions, ...items].map(
-                    ({ authorId, workflowOwnerId }) =>
-                      workflowOwnerId ?? authorId,
-                  ),
-                ),
-              ],
-              "background",
-            )
-            .catch(() => {});
-      }}
-    >
-      <PopoverTrigger
-        render={trigger}
-        data-popup-preview={preview ? "" : undefined}
-        openOnHover={hasActivity && "preview"}
-        onPointerDown={(event) => {
-          triggerPointerType.current = event.pointerType;
-        }}
-      />
-      <PopoverPopup
-        data-channel-activity=""
-        side="right"
-        align="start"
-        sideOffset={6}
-        size="wide"
-        padding="list"
-        aria-label={`Activity in ${channelName}`}
-        finalFocus={() => !handoff.current}
-      >
-        {open && (
-          <ActivityPopupBody
-            session={session}
-            channelId={channelId}
-            channelName={channelName}
-            activeAgents={activeAgents}
-            agentProfiles={agentProfiles}
-            items={items}
-            mentions={mentions}
-            stale={stale}
-            handoff={handoff}
-            close={close}
-            onOpenWorkingAgent={onOpenWorkingAgent}
-            onOpenAgentActivity={onOpenAgentActivity}
-            onOpenThread={onOpenThread}
-            onOpenMention={onOpenMention}
-          />
-        )}
-      </PopoverPopup>
-    </PopoverRoot>
+    <>
+      {renderedTrigger}
+      {isOpen && (
+        <PopoverRoot
+          modal={false}
+          open={isOpen}
+          actionsRef={actions}
+          onOpenChange={(next, details) => {
+            if (
+              !next &&
+              details.reason === "outside-press" &&
+              details.event?.target instanceof Node &&
+              triggerEl.current?.contains(details.event.target)
+            ) {
+              details.cancel();
+              return;
+            }
+            if (!next) {
+              clearTimers();
+              pressedOpen.current = false;
+              setPreview(false);
+              setOpen(false);
+            }
+          }}
+        >
+          <PopoverPopup
+            anchor={triggerEl}
+            data-channel-activity=""
+            side="right"
+            align="start"
+            sideOffset={6}
+            size="wide"
+            padding="list"
+            aria-label={`Activity in ${channelName}`}
+            finalFocus={() =>
+              handoff.current ? false : (triggerEl.current ?? false)
+            }
+            onPointerEnter={() => {
+              if (closeTimer.current !== undefined) {
+                clearTimeout(closeTimer.current);
+                closeTimer.current = undefined;
+              }
+            }}
+            onPointerLeave={() => scheduleHoverClose()}
+            onMouseEnter={() => {
+              if (closeTimer.current !== undefined) {
+                clearTimeout(closeTimer.current);
+                closeTimer.current = undefined;
+              }
+            }}
+            onMouseLeave={() => scheduleHoverClose()}
+          >
+            <ActivityPopupBody
+              session={session}
+              channelId={channelId}
+              channelName={channelName}
+              activeAgents={activeAgents}
+              agentProfiles={agentProfiles}
+              items={items}
+              mentions={mentions}
+              stale={stale}
+              handoff={handoff}
+              close={close}
+              onOpenWorkingAgent={onOpenWorkingAgent}
+              onOpenAgentActivity={onOpenAgentActivity}
+              onOpenThread={onOpenThread}
+              onOpenMention={onOpenMention}
+            />
+          </PopoverPopup>
+        </PopoverRoot>
+      )}
+    </>
   );
 }
 

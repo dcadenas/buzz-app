@@ -1,5 +1,7 @@
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -9,6 +11,10 @@ import {
   type FocusEvent,
   type ReactNode,
 } from "react";
+
+const SidebarCardWindowContext = createContext<number | undefined>(undefined);
+/** Row cap for a clipped vertical sidebar card when idle; undefined means render full rows. */
+export const useSidebarCardWindow = () => useContext(SidebarCardWindowContext);
 import { readView, subscribeView, writeView } from "../../shared/view-state";
 import { EducationHint } from "../../shared/design-system/ui/EducationHint";
 import { NavigationItem } from "../../shared/design-system/ui/NavigationItem";
@@ -179,6 +185,8 @@ export function SidebarCardResize({
   tidy,
   onSeeMore,
   away = false,
+  windowable = false,
+  totalCount,
   children,
 }: {
   label: string;
@@ -198,14 +206,25 @@ export function SidebarCardResize({
    * card holds its place, and what it shows, until they come back.
    */
   away?: boolean;
+  /** True for vertical row lists where offscreen clipped rows can be stubbed. */
+  windowable?: boolean;
+  /** Full row count so aria-valuemax and trims stay exact while stubbing. */
+  totalCount?: number | undefined;
   children: ReactNode;
 }) {
   const list = useRef<HTMLDivElement>(null);
   // While the rows are away the card keeps the height it had, and nothing
   // re-measures the empty rows.
   const [heldHeight, setHeldHeight] = useState(0);
+  const [expandedForResize, setExpandedForResize] = useState(false);
   const isAway = useRef(away);
   isAway.current = away;
+  const totalCountRef = useRef(totalCount);
+  totalCountRef.current = totalCount;
+  const windowLimit =
+    windowable && !away && !expandedForResize && size !== ALL
+      ? Math.max(size ?? DEFAULT_SIZE, DEFAULT_SIZE)
+      : undefined;
   const handle = useRef<HTMLHRElement>(null);
   const stop = useRef<() => void>(undefined);
   // This card, as the owner of space held at the end of the sidebar's list.
@@ -285,7 +304,8 @@ export function SidebarCardResize({
       });
       // What the default would hide, after tiles round up to fill a line.
       const ends = stops(rows);
-      setTrims(ends.length - shownAt(ends, DEFAULT_SIZE));
+      const effectiveTotal = Math.max(ends.length, totalCountRef.current ?? 0);
+      setTrims(effectiveTotal - shownAt(ends, DEFAULT_SIZE));
       // Unclipped, as before the card is laid out, every row shows.
       committed.current = rows.style.maxHeight
         ? next
@@ -353,7 +373,7 @@ export function SidebarCardResize({
           watching.delete(row);
         }
       for (const row of now)
-        if (!watching.has(row)) {
+        if (!watching.has(row) && !row.hasAttribute("data-card-stub")) {
           sized.observe(row);
           watching.add(row);
         }
@@ -362,7 +382,7 @@ export function SidebarCardResize({
       if (isAway.current) return;
       const current = rows.querySelectorAll("[data-card-row]");
       track(current);
-      setCount(current.length);
+      setCount(Math.max(current.length, totalCountRef.current ?? 0));
       if (!stop.current) apply(rows, saved.current);
     };
     // Observers settle at most once a frame: resizing the sidebar reports a
@@ -423,7 +443,11 @@ export function SidebarCardResize({
           data-card-rows=""
           style={away ? { height: heldHeight } : undefined}
         >
-          {away ? null : children}
+          {away ? null : (
+            <SidebarCardWindowContext.Provider value={windowLimit}>
+              {children}
+            </SidebarCardWindowContext.Provider>
+          )}
         </div>
         {/* Outside the clipped rows, so it follows the edge as the card
             resizes and always ends the card while some don't show. Unreads
@@ -499,8 +523,15 @@ export function SidebarCardResize({
             data-more={shown < count ? "" : undefined}
             aria-keyshortcuts="Enter"
             tabIndex={0}
+            onPointerEnter={() => {
+              if (windowLimit !== undefined) setExpandedForResize(true);
+            }}
+            onFocus={() => {
+              if (windowLimit !== undefined) setExpandedForResize(true);
+            }}
             onDoubleClick={toggle}
             onKeyDown={(event) => {
+              if (windowLimit !== undefined) setExpandedForResize(true);
               const rows = list.current;
               if (!rows || event.altKey || event.ctrlKey || event.metaKey)
                 return;
@@ -991,7 +1022,9 @@ function waitingPastEdge(list: HTMLElement): Waiting {
       );
       if (!button || !needsYou(button)) return;
       seen.add(button.dataset.channelId ?? button.dataset.soloChannelId ?? "");
-      lowest = index;
+      const indexed = row.querySelector<HTMLElement>("[data-card-row-index]");
+      const logical = indexed ? Number(indexed.dataset.cardRowIndex) : index;
+      if (Number.isFinite(logical) && logical > lowest) lowest = logical;
     });
   return seen.size ? { count: seen.size, lowest } : none;
 }
