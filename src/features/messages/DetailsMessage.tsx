@@ -99,8 +99,9 @@ export type DetailsState = {
 /** A details message reads in the chat as its opening brief, and expands and
  * folds in place, in a channel as in a thread. The latest one from the
  * viewer's own agent starts expanded unless the setting says otherwise, and
- * stays so as newer messages arrive. A plugin's details policy can open any
- * one, which then stays open the same way. */
+ * stays so as newer messages arrive. The setting can also start every one
+ * expanded. A plugin's details policy can open any one, which then stays open
+ * the same way. */
 export function DetailsMessage({
   messageId,
   preview,
@@ -132,7 +133,7 @@ export function DetailsMessage({
   /** The last public message in this view. */
   latest?: boolean | undefined;
 }) {
-  const opens = useDetailsDisplayPreference().display === "open";
+  const display = useDetailsDisplayPreference().display;
   const saved = kept?.get(messageId);
   // Once the latest, it stays open: a newer message never folds the one
   // being read.
@@ -176,7 +177,11 @@ export function DetailsMessage({
   if (policyOpens) setPolicyOpened(true);
   // Until it is folded or expanded, it follows the setting.
   const [toggled, setToggled] = useState(saved?.toggled);
-  const expanded = toggled ?? ((opens && wasLatest) || policyOpened);
+  const expanded =
+    toggled ??
+    (display === "all-open" ||
+      (display === "open" && wasLatest) ||
+      policyOpened);
   useLayoutEffect(() => {
     if (wasLatest || policyOpened || toggled !== undefined)
       kept?.set(messageId, {
@@ -185,7 +190,10 @@ export function DetailsMessage({
         ...(policyOpened && { policyOpened }),
       });
   }, [kept, messageId, toggled, wasLatest, policyOpened]);
-  const autoOpen = expanded && toggled === undefined;
+  // The list places only the latest one that opened on its own, or one a
+  // policy opened.
+  const autoOpen =
+    expanded && toggled === undefined && (wasLatest || policyOpened);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the list places it once each time it opens on its own.
   useLayoutEffect(() => {
     if (autoOpen) onAutoOpen?.(messageId);

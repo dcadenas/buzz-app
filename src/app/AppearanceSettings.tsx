@@ -515,24 +515,29 @@ export function AppearanceSettings({
               />
             )}
             <PreferenceRow
-              title="Your agent’s latest message"
-              subtitle="When your agent’s latest message in a channel or thread is a longer one, open it in full or show its opening summary with Show more, like earlier ones."
+              title="Longer agent messages"
+              subtitle="Longer messages from agents show their opening summary with Show more. Open your agent’s latest one in a channel or thread in full, open every one, or keep them all collapsed."
               trailing={
                 <Select
                   variant="compact"
-                  label="Your agent’s latest message"
+                  label="Longer agent messages"
                   value={details.display}
                   groups={[
                     {
                       label: "Show",
                       options: [
-                        { value: "open", label: "Open" },
-                        { value: "collapsed", label: "Collapsed" },
+                        { value: "open", label: "Latest open" },
+                        { value: "all-open", label: "All open" },
+                        { value: "collapsed", label: "All collapsed" },
                       ],
                     },
                   ]}
                   onValueChange={(value) => {
-                    if (value === "collapsed" || value === "open")
+                    if (
+                      value === "collapsed" ||
+                      value === "open" ||
+                      value === "all-open"
+                    )
                       setDetailsDisplayPreference(value);
                   }}
                 />
@@ -659,14 +664,14 @@ export function AppearanceSettings({
         )}
         {active && details.unsaved && (
           <ToastNotice
-            title="Latest message preference wasn’t saved"
+            title="Longer message preference wasn’t saved"
             description="This choice is active, but could not be saved on this device."
           >
             <Button
               size="sm"
               onClick={() => setDetailsDisplayPreference(details.display)}
             >
-              Retry saving latest message preference
+              Retry saving longer message preference
             </Button>
           </ToastNotice>
         )}

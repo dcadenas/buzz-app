@@ -80,6 +80,16 @@ it("collapses earlier details messages, and the latest when set to", () => {
   expect(screen.getByRole("button", { name: "Show less" })).toBeInTheDocument();
 });
 
+it("opens every details message when set to, and folds each in place", () => {
+  setDetailsDisplayPreference("all-open");
+  render(details(long, false));
+  fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+  expect(screen.getByRole("button", { name: "Show more" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+});
+
 it("comes back as it was left when a list remounts it", () => {
   const kept = new Map<string, DetailsState>();
   const first = render(details(long, true, kept));

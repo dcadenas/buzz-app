@@ -1,20 +1,24 @@
 import { useSyncExternalStore } from "react";
 import type { DeviceSetting } from "../../shared/device-settings";
 
-export type DetailsDisplay = "collapsed" | "open";
+/** How details messages show: "open" opens the latest from one of the
+ * viewer's agents in full, "all-open" opens every one, and "collapsed" shows
+ * each as its brief with Show more. */
+export type DetailsDisplay = "collapsed" | "open" | "all-open";
+const displays: readonly DetailsDisplay[] = ["collapsed", "open", "all-open"];
+function isDetailsDisplay(value: unknown): value is DetailsDisplay {
+  return displays.includes(value as DetailsDisplay);
+}
 const preferenceKey = "buzz-latest-details-display.v1";
 const changedEvent = "buzz-latest-details-display-changed";
 let unsavedPreference: DetailsDisplay | undefined;
 
-/** Device-local display of the latest details message from one of the
- * viewer's agents in a conversation: open in full, the default, or its brief
- * with Show more like the rest. */
+/** Device-local display of details messages, "open" by default. */
 export function detailsDisplayPreference(): DetailsDisplay {
   if (unsavedPreference !== undefined) return unsavedPreference;
   try {
-    return localStorage.getItem(preferenceKey) === "collapsed"
-      ? "collapsed"
-      : "open";
+    const saved = localStorage.getItem(preferenceKey);
+    return isDetailsDisplay(saved) ? saved : "open";
   } catch {
     return "open";
   }
@@ -52,12 +56,13 @@ export function setDetailsDisplayPreference(value: DetailsDisplay): void {
   window.dispatchEvent(new Event(changedEvent));
 }
 
-/** How your agent's latest details message shows, as a device setting. */
+/** How details messages show, as a device setting. The key predates
+ * "all-open" and stays for saved settings and agents that set it. */
 export const detailsDisplaySetting: DeviceSetting = {
   key: "conversations.latest_agent_message",
   description:
-    "Open your agent's latest longer message in a channel or thread in full, or show it collapsed to its opening summary with Show more like earlier ones.",
-  schema: { type: "string", enum: ["collapsed", "open"] },
+    "How longer agent messages show in a channel or thread: open your agent's latest one in full (open), open every one in full (all-open), or show each collapsed to its opening summary with Show more (collapsed).",
+  schema: { type: "string", enum: [...displays] },
   read: () => ({
     value: detailsDisplayPreference(),
     unsaved:
