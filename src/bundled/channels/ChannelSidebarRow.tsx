@@ -1,3 +1,4 @@
+import { writeLinkDrag } from "../../features/navigation/link-drag";
 import { FadingLabel } from "./FadingLabel";
 import { activeChannelRows } from "../../features/channel-navigation/active-channel-rows";
 import { TeamRowLeadContext } from "../../features/channel-navigation/RegionChannelGroup";
@@ -140,11 +141,14 @@ export function ChannelSidebarRow({
     onRename ? () => onRename(channel.id) : undefined,
   );
   const springLoaded = useSpringLoaded(activate, selected === channel.id);
+  const link = `buzz://channel/${encodeURIComponent(channel.id)}`;
   const selectButton = (
     <NavigationItem
       ref={selectRef}
       type="button"
       data-channel-id={channel.id}
+      data-buzz-link={link}
+      data-buzz-link-label={channel.name}
       data-solo-destination-id={
         channel.channelType === "solo" ? channel.id : undefined
       }
@@ -177,13 +181,23 @@ export function ChannelSidebarRow({
       }
       icon={
         tile ? (
-          <span className={styles.tile} aria-hidden="true">
+          <span
+            className={styles.tile}
+            aria-hidden="true"
+            draggable
+            onPointerDown={(event) => event.stopPropagation()}
+            onDragStart={(event) => writeLinkDrag(event.dataTransfer, link)}
+          >
             {tile}
           </span>
         ) : (
+          // biome-ignore lint/a11y/noStaticElementInteractions: Drag starts on the icon. The row button owns keyboard interaction, and the icon can contain an accessible typing badge.
           <span
             className={styles.iconSpace}
             data-channel-row-icon=""
+            draggable
+            onPointerDown={(event) => event.stopPropagation()}
+            onDragStart={(event) => writeLinkDrag(event.dataTransfer, link)}
             data-dm-visual={dmVisualSpacing || undefined}
           >
             {icon}

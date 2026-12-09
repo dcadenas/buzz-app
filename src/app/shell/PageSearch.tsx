@@ -80,6 +80,7 @@ export type SearchServices = Pick<
       | "settingsCards"
       | "decisions"
       | "pages"
+      | "conversation"
     >
   >;
 const SEARCH_ID = "global-search";
@@ -330,9 +331,10 @@ export function PageSearch({
     <SearchStepsContext.Provider value={steps}>
       <Button
         ref={trigger}
-        variant="inverted"
+        variant="glass"
         size="sm"
         shape="capsule"
+        data-search-trigger=""
         aria-label="Search Buzz"
         title={`Search Buzz (${formatBinding(binding, apple).text})`}
         onClick={() => {
