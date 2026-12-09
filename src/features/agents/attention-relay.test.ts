@@ -519,6 +519,76 @@ describe("one writer revision", () => {
     );
   });
 
+  it("skips a calendar timer whose first time has no date, and applies the rest", async () => {
+    const r = relay();
+    const store = async (slug: string, value: unknown) => {
+      const d = await attentionD(channel, slug);
+      r.heads.set(
+        d,
+        sign({
+          ...revision({ channel, d, slug, op: "create", value: interest }),
+          content: JSON.stringify({
+            schema: "agent-attention/v2",
+            slug,
+            value,
+          }),
+        }),
+      );
+    };
+    // Valid: NIP-AP lets armed_at reach the last second a Date holds, but the
+    // first 09:00 after it is past that.
+    await store("interest/x", interest);
+    await store("watch/far", {
+      ...timer,
+      interval_secs: undefined,
+      schedule: { time: "09:00", time_zone: "America/New_York" },
+      armed_at: 8_640_000_000_000 - 3600,
+    });
+    const set = await r.set();
+    expect(Object.keys(set.attention)).toEqual(["interest/x"]);
+    expect(set.skipped["watch/far"]?.problem).toMatch(/past the last date/);
+    // The set applies; before, setting the timer threw and none of it did.
+    expect(mirrored(blank, set).attention["interest/x"]).toBeDefined();
+    // And the skipped record can still be removed.
+    expect(
+      await publishChange(r.io, set, { slug: "watch/far", value: null }),
+    ).toBeNull();
+    expect((await r.set()).skipped).toEqual({});
+  });
+
+  it("says Remove only for a calendar timer that is already there", async () => {
+    const r = relay();
+    const scheduled = {
+      ...timer,
+      interval_secs: undefined,
+      schedule: { time: "09:00", time_zone: "America/New_York" },
+    } as AttentionValue;
+    const created = publishChanges(r.io, await r.set(), [
+      { slug: "watch/cal", value: scheduled },
+    ]);
+    await expect(created).rejects.toThrow(
+      /watch\/cal: This build can't save calendar timers in a community yet\.$/,
+    );
+    const set = await r.set();
+    const existing = {
+      ...set,
+      attention: {
+        ...set.attention,
+        "watch/cal": { slug: "watch/cal", value: scheduled, modifiedAt: 1 },
+      },
+    };
+    const edited = publishChanges(r.io, existing, [
+      {
+        slug: "watch/cal",
+        value: { ...scheduled, prompt: "Other" } as AttentionValue,
+      },
+    ]);
+    await expect(edited).rejects.toThrow(
+      /Remove it, or change it from a newer build\.$/,
+    );
+    expect(r.sent).toHaveLength(0);
+  });
+
   it("fails a stale write with conflict and does not retry", async () => {
     const r = relay();
     await publishChange(r.io, await r.set(), {

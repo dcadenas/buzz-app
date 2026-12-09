@@ -100,6 +100,23 @@ export function nextCalendarOccurrence(
   throw new Error("A calendar schedule has no occurrence within a week");
 }
 
+/** Whether two schedules name the same times: `days` is a set, and absent
+ * means every day, so a writer's order or spelling of it changes nothing. */
+export const sameSchedule = (
+  a: CalendarSchedule | undefined,
+  b: CalendarSchedule | undefined,
+) =>
+  a === b ||
+  (!!a &&
+    !!b &&
+    a.time === b.time &&
+    a.time_zone === b.time_zone &&
+    runsOn(a) === runsOn(b));
+const runsOn = (schedule: CalendarSchedule) =>
+  WEEKDAYS.filter(
+    (day) => !schedule.days || schedule.days.includes(day),
+  ).join();
+
 export function describeCalendar(schedule: CalendarSchedule) {
   const days =
     !schedule.days || schedule.days.length === 7

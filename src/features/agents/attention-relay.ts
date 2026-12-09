@@ -6,10 +6,12 @@
 // finds the channel, decides which agents use it and keeps the device record
 // as their mirror.
 import {
+  nextOccurrence,
   OBJECT_LIMIT,
   validateObject,
   type AttentionObject,
   type AttentionValue,
+  type TimerWatch,
 } from "./attention";
 import {
   ARTIFACT_KIND,
@@ -132,13 +134,32 @@ const unstorable = (value: unknown) =>
     ? `Calendar timers are not part of ${ATTENTION_SCHEMA}`
     : undefined;
 
-/** Throws when `value` can't be written as an `agent-attention/v1` record:
- * a calendar timer, even one read from a v2 record, can only be removed. */
-const assertStorable = (slug: string, value: AttentionValue) => {
+/** Why a valid calendar timer can't run here, or undefined. NIP-AP lets
+ * `armed_at` reach the last second a `Date` holds, and a first occurrence
+ * past that has no date, so the record is skipped (and stays removable)
+ * rather than throwing where the whole set applies. */
+const unschedulable = (value: unknown) => {
+  if (!calendar(value)) return undefined;
+  try {
+    nextOccurrence(value as TimerWatch, (value as TimerWatch).armed_at);
+    return undefined;
+  } catch {
+    return "The timer's first scheduled time is past the last date this build can hold";
+  }
+};
+
+/** Throws when `value` can't be written as an `agent-attention/v1` record.
+ * `existing` says whether the record it replaces is a calendar timer, which
+ * this build can remove or change to an interval timer, but not save. */
+const assertStorable = (
+  slug: string,
+  value: AttentionValue,
+  existing = false,
+) => {
   if (unstorable(value))
     throw new AttentionError(
       "invalid",
-      `${slug}: This build can't save calendar timers in a community yet. Remove it, or change it from a newer build.`,
+      `${slug}: This build can't save calendar timers in a community yet.${existing ? " Remove it, or change it from a newer build." : ""}`,
     );
 };
 
@@ -202,7 +223,7 @@ export async function attentionSet(
                   : (validateObject(slug, fields.value) ??
                     (fields.schema === ATTENTION_SCHEMA
                       ? unstorable(fields.value)
-                      : undefined)),
+                      : unschedulable(fields.value))),
     );
     const key = slug ?? `invalid/${d}`;
     if (key in heads) continue;
@@ -362,7 +383,9 @@ export async function publishChanges(
     { prior: string | undefined; head: string | undefined }
   >();
   // Every change is checked first, so a refused one leaves none published.
-  for (const { slug, value } of changes) if (value) assertStorable(slug, value);
+  for (const { slug, value } of changes)
+    if (value)
+      assertStorable(slug, value, calendar(set.attention[slug]?.value));
   let current = set;
   for (const change of changes) {
     const prior = current.heads[change.slug];
