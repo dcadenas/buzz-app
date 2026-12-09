@@ -173,7 +173,7 @@ describe("attention records", () => {
         value: interest,
       }),
       content: JSON.stringify({
-        schema: "agent-attention/v2",
+        schema: "agent-attention/v3",
         slug: "interest/z",
         value: interest,
       }),
@@ -461,7 +461,7 @@ describe("one writer revision", () => {
     expect(tag(r.sent[2] as RelayEvent, "prev")).toBe(updated?.id);
   });
 
-  it("refuses a calendar timer, which v1 can't store, before publishing any change", async () => {
+  it("refuses to write a calendar timer, and reads one only as v2", async () => {
     const r = relay();
     const scheduled = {
       ...timer,
@@ -472,7 +472,10 @@ describe("one writer revision", () => {
       { slug: "interest/x", value: interest },
       { slug: "watch/cal", value: scheduled },
     ]);
-    await expect(write).rejects.toMatchObject({ code: "invalid" });
+    await expect(write).rejects.toMatchObject({
+      code: "invalid",
+      message: expect.stringMatching(/can't save calendar timers/),
+    });
     expect(r.sent).toHaveLength(0);
     // A calendar timer another writer stored as v1 is skipped, not run.
     const stored = sign({
@@ -493,6 +496,26 @@ describe("one writer revision", () => {
     expect(set.attention).toEqual({});
     expect(set.skipped["watch/cal"]?.problem).toBe(
       "Calendar timers are not part of agent-attention/v1",
+    );
+    // Stored as v2, by a build that writes it, the same timer runs.
+    const v2 = sign({
+      ...revision({
+        channel,
+        d: await attentionD(channel, "watch/cal"),
+        slug: "watch/cal",
+        op: "create",
+        value: timer,
+      }),
+      content: JSON.stringify({
+        schema: "agent-attention/v2",
+        slug: "watch/cal",
+        value: scheduled,
+      }),
+    });
+    const read = await attentionSet(channel, [v2]);
+    expect(read.skipped).toEqual({});
+    expect(read.attention["watch/cal"]?.value).toEqual(
+      JSON.parse(JSON.stringify(scheduled)),
     );
   });
 

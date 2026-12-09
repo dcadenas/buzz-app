@@ -32,6 +32,8 @@ import type {
 
 export const ATTENTION_TYPE = "buzz.agent-attention";
 export const ATTENTION_SCHEMA = "agent-attention/v1";
+/** v1 plus calendar timers (a timer's `schedule`). Read, not yet written. */
+export const ATTENTION_SCHEMA_V2 = "agent-attention/v2";
 /** The largest record content (`validateObject`'s storage bound). */
 const CONTENT_BYTES = 65_535;
 /** Heads of the type a writer lets the channel hold, valid or not: the
@@ -115,20 +117,29 @@ const checked = (check: () => string | undefined) => {
   }
 };
 
-/** Why `value` has no `agent-attention/v1` form, or undefined: v1 defines
- * interval timers only, so a calendar timer needs a later schema. */
-const unstorable = (value: unknown) =>
-  value &&
+const calendar = (value: unknown) =>
+  !!value &&
   typeof value === "object" &&
   (value as { type?: unknown }).type === "timer" &&
-  "schedule" in value
+  (value as { schedule?: unknown }).schedule !== undefined;
+
+/** Why `value` has no `agent-attention/v1` form, or undefined: v1 defines
+ * interval timers only. Calendar timers are `agent-attention/v2`, which this
+ * build reads but does not write yet, so builds without a v2 reader never
+ * meet one. */
+const unstorable = (value: unknown) =>
+  calendar(value)
     ? `Calendar timers are not part of ${ATTENTION_SCHEMA}`
     : undefined;
 
-/** Throws when `value` can't be written as an `agent-attention/v1` record. */
+/** Throws when `value` can't be written as an `agent-attention/v1` record:
+ * a calendar timer, even one read from a v2 record, can only be removed. */
 const assertStorable = (slug: string, value: AttentionValue) => {
-  const problem = unstorable(value);
-  if (problem) throw new AttentionError("invalid", `${slug}: ${problem}`);
+  if (unstorable(value))
+    throw new AttentionError(
+      "invalid",
+      `${slug}: This build can't save calendar timers in a community yet. Remove it, or change it from a newer build.`,
+    );
 };
 
 const group = (value: AttentionValue) =>
@@ -178,7 +189,8 @@ export async function attentionSet(
           ? "Record content is not a JSON object"
           : !slug
             ? "Record identity does not match its slug"
-            : fields.schema !== ATTENTION_SCHEMA
+            : fields.schema !== ATTENTION_SCHEMA &&
+                fields.schema !== ATTENTION_SCHEMA_V2
               ? // Untrusted JSON: never coerced, as an object can throw.
                 typeof fields.schema === "string"
                 ? `Unknown schema ${fields.schema}`
@@ -188,7 +200,9 @@ export async function attentionSet(
                 : encoder.encode(event.content).length > CONTENT_BYTES
                   ? "Record content is too large"
                   : (validateObject(slug, fields.value) ??
-                    unstorable(fields.value)),
+                    (fields.schema === ATTENTION_SCHEMA
+                      ? unstorable(fields.value)
+                      : undefined)),
     );
     const key = slug ?? `invalid/${d}`;
     if (key in heads) continue;
