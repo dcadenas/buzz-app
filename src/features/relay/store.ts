@@ -78,6 +78,24 @@ import { RESUME_READ_AGE } from "./live";
 import { freezeArray, publishStable } from "../../shared/freeze-array.ts";
 
 type Listener = () => void;
+// Windows replace their event arrays and never edit one in place, so an index
+// per array stays right for as long as that array is held.
+const eventIndexes = new WeakMap<
+  readonly RelayEvent[],
+  ReadonlyMap<string, RelayEvent>
+>();
+function eventIndex(events: readonly RelayEvent[]) {
+  const index = eventIndexes.get(events);
+  if (!index) {
+    // A repeated ID keeps its first row, as a linear search would.
+    const built = new Map<string, RelayEvent>();
+    for (const event of events)
+      if (!built.has(event.id)) built.set(event.id, event);
+    eventIndexes.set(events, built);
+    return built;
+  }
+  return index;
+}
 type WindowState = {
   projection: MessageProjection;
   traffic: Map<string, RelayEvent>;
@@ -5576,7 +5594,7 @@ export function createChannelStore(
     retainedEvent(id: string) {
       for (const state of windows.values()) {
         if (!authorized(state.channelId)) continue;
-        const event = state.events.find((candidate) => candidate.id === id);
+        const event = eventIndex(state.events).get(id);
         if (event) return event;
       }
     },

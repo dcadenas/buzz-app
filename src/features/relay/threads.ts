@@ -1248,9 +1248,9 @@ export function createThreadView({
     // Staged verified IDs allow immediate live delete-of-overlay access checks,
     // without publishing the incomplete finite overlay into any shared view.
     event: (id: string) =>
-      [...remote, ...staged, ...selectionStaged].find(
-        (event) => event.id === id,
-      ),
+      remote.find((event) => event.id === id) ??
+      staged.find((event) => event.id === id) ??
+      selectionStaged.find((event) => event.id === id),
     events: () => [...remote, ...staged, ...selectionStaged],
     receive,
     purge,

@@ -350,11 +350,19 @@ export function createRelaySession(
   let revoking = 0;
   const notifications = new Set<() => void>();
   let batchLocal: readonly OutgoingEvent[] | undefined;
+  // Bumps whenever evidence that local() reads may have changed. local() keeps
+  // its last answer only while this, the outbox snapshot and the channel
+  // access it consulted all stay the same.
+  let localEpoch = 0;
+  const dropBatchLocal = () => {
+    batchLocal = undefined;
+    localEpoch++;
+  };
   const notify = (listener: () => void) => {
     if (revoking) notifications.add(listener);
     else {
       // A subscriber can open or close retained windows or admit a new batch.
-      batchLocal = undefined;
+      dropBatchLocal();
       listener();
     }
   };
@@ -525,13 +533,17 @@ export function createRelaySession(
       };
     return localIndex.byId;
   }
-  function visibility(events: readonly EventData[] = [], remote = false) {
+  function visibility(
+    events: readonly EventData[] = [],
+    remote = false,
+    access?: (channelId: string) => boolean,
+  ) {
     const local = localEvidence();
     const batch = new Map(events.map((event) => [event.id, event]));
     return eventVisibility(
       // Remote visibility filters one accept() batch and is never retained.
       // Remote access builds the channel's discovery summary: read it once.
-      remote ? accessOnce(canReadRemote) : canAccess,
+      access ?? (remote ? accessOnce(canReadRemote) : canAccess),
       // Retained view targets survive shared-cache eviction. They are evidence,
       // not an access grant: eventVisibility still checks every referenced target.
       (id) =>
@@ -544,14 +556,17 @@ export function createRelaySession(
   }
   // Workflow deletions name an address, not a message. They can describe local
   // delivery without supplying source-channel evidence for the live/watch stream.
-  function ownWorkflowDeletion(event: EventData) {
+  function ownWorkflowDeletion(
+    event: EventData,
+    access: (channelId: string) => boolean = canAccess,
+  ) {
     if (event.kind !== 5 || !isWorkflowOperation(event)) return false;
     try {
       const { channelId } = validateWorkflowEvent(
         event,
         transport?.viewer ?? "",
       );
-      return canAccess(channelId);
+      return access(channelId);
     } catch {
       return false;
     }
@@ -559,23 +574,54 @@ export function createRelaySession(
   /** The local writes views may show. An unchanged result keeps its identity,
    * so a view can tell that nothing it projects from them changed. */
   let shownLocal = EMPTY_LOCAL_WRITES;
+  // Every outbox change notifies several views, and each reads local(). The
+  // answer is reused while nothing it was computed from can have changed:
+  // the outbox snapshot, retained evidence (localEpoch, with a microtask as a
+  // backstop for stores that change without a bump) and each channel's access
+  // as it was consulted. Anything doubtful recomputes.
+  let localMemo:
+    | {
+        raw: readonly OutgoingEvent[];
+        epoch: number;
+        access: ReadonlyMap<string, boolean>;
+      }
+    | undefined;
   const local = () => {
     const raw = rawLocal();
     if (!raw.length) {
       shownLocal = EMPTY_LOCAL_WRITES;
+      localMemo = undefined;
       return shownLocal;
     }
-    const visible = visibility();
+    if (
+      localMemo?.raw === raw &&
+      localMemo.epoch === localEpoch &&
+      [...localMemo.access].every(([id, allowed]) => canAccess(id) === allowed)
+    )
+      return shownLocal;
+    const access = new Map<string, boolean>();
+    const tracked = (id: string) => {
+      const allowed = canAccess(id);
+      access.set(id, allowed);
+      return allowed;
+    };
+    const visible = visibility([], false, tracked);
     const next = raw.filter(
       ({ event }) =>
         event.kind !== PRODUCT_FEEDBACK_KIND &&
-        (visible(event) || ownWorkflowDeletion(event)),
+        (visible(event) || ownWorkflowDeletion(event, tracked)),
     );
     if (
       next.length !== shownLocal.length ||
       next.some((item, index) => item !== shownLocal[index])
     )
       shownLocal = freezeArray(next);
+    const epoch = localEpoch;
+    localMemo = { raw, epoch, access };
+    // Retained windows and unread evidence can change without a bump here.
+    queueMicrotask(() => {
+      if (localMemo?.epoch === epoch) localMemo = undefined;
+    });
     return shownLocal;
   };
   const localViews = writes
@@ -623,10 +669,12 @@ export function createRelaySession(
       .entries()
       .flatMap(([id, { event }]) => (!visible(event) ? [id] : []));
     for (const id of revoked) recent.delete(id);
+    localEpoch++;
   }
   function revokeAccess(commit: () => void, ids?: readonly string[]) {
     deferAccessNotifications(() => {
       accessEpoch++;
+      localEpoch++;
       cancelPendingRosterReads?.();
       cancelUploads();
       // Lifecycle work is keyed by channel and rechecks access after every
@@ -672,12 +720,13 @@ export function createRelaySession(
       for (const view of artifactSyncs) view.restart();
       commit();
       unread.purge();
+      localEpoch++;
       inboxFeed.purge();
     });
   }
   function abandonAccess(commit: () => void) {
     deferAccessNotifications(() => {
-      batchLocal = undefined;
+      dropBatchLocal();
       // Keep a later grant from reusing the abandoned chat's recent events.
       purgeRecent(visibility());
       // Losing a pending chat's provisional access does not retire other reads
@@ -1094,14 +1143,19 @@ export function createRelaySession(
             ...(incoming ? { incoming } : {}),
           });
         }
+        localEpoch++;
         activity.messagesChanged(visible);
         if (closed || epoch !== accessEpoch) return;
         reads.accept(visible);
         threadFollows.accept(visible);
         unread.accept(visible);
+        localEpoch++;
         // The outbox matches exact local IDs. An own workflow-deletion echo
         // can acknowledge delivery without entering retained views or watches.
-        writes?.observe([...visible, ...events.filter(ownWorkflowDeletion)]);
+        writes?.observe([
+          ...visible,
+          ...events.filter((event) => ownWorkflowDeletion(event)),
+        ]);
         if (epoch !== accessEpoch) return;
         // A profile read's signal lets the directory publish its pages once.
         profiles.accept(visible, signal);
@@ -1112,14 +1166,14 @@ export function createRelaySession(
         if (epoch !== accessEpoch) return;
         if (channelTraffic)
           channels.accept(visible, provenance?.phase === "live");
-        batchLocal = undefined;
+        dropBatchLocal();
         try {
           for (const listener of observations) {
             if (closed || epoch !== accessEpoch) return;
             listener(visible);
           }
         } finally {
-          batchLocal = undefined;
+          dropBatchLocal();
         }
       },
       visible.length,
@@ -3573,6 +3627,7 @@ export function createRelaySession(
             : undefined,
       });
       threads.add(thread);
+      localEpoch++;
       // Without its root retained, a first open admits none of these; a view
       // shown from a resume must not either, or a reply the relay no longer
       // returns would outlive its refresh.
@@ -3580,7 +3635,7 @@ export function createRelaySession(
       const receive = (events: readonly RelayEvent[]) => {
         thread.receive(events);
         // Retained thread evidence can change without a snapshot notification.
-        batchLocal = undefined;
+        dropBatchLocal();
       };
       observations.add(receive);
       const unsubscribe = localViews?.subscribe(thread.localChanged);
@@ -3605,6 +3660,7 @@ export function createRelaySession(
         unsubscribeOwner();
         observations.delete(receive);
         threads.delete(thread);
+        localEpoch++;
         views.delete(dispose);
         threadRecovery();
       };
@@ -4811,6 +4867,7 @@ export function createRelaySession(
       cacheClearing++;
       try {
         accessEpoch++;
+        localEpoch++;
         channelWrites.cancelPendingRosterReads();
         cancelUploads();
         cacheClearEpoch++;
@@ -4837,6 +4894,7 @@ export function createRelaySession(
         for (const clear of views.values()) clear(true);
         for (const view of artifactSyncs) view.restart();
         recent.clear();
+        localEpoch++;
         resumes.clear();
         unread.clear();
         inboxFeed.clear();
