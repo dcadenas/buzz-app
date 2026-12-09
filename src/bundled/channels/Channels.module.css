@@ -1058,13 +1058,8 @@ html[data-keyboard-navigation] .settingsTitleAction:focus-visible {
 
 /* The agents a DM's name leaves out, after the name in its row. */
 .dmAgents {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-half);
-  margin-inline-start: var(--space-1h);
   color: var(--text-metadata);
   font-weight: var(--type-weight-normal);
-  vertical-align: bottom;
 }
 
 .dmCount {

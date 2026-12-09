@@ -24,7 +24,6 @@ import { useLiveChannelSummary } from "../../features/relay/react";
 import {
   ClockIcon,
   DotsThreeIcon,
-  RobotIcon,
 } from "../../shared/design-system/icons/index";
 import { channelIcon } from "../../features/channels/channel-icon";
 import { ChannelActivityPopover } from "./ChannelActivityPopover";
@@ -259,6 +258,12 @@ function ChannelSidebarItemCore({
   const Icon = channelIcon(channel);
   const tiled = useContext(SidebarCardDisplayContext) === "icons";
   const solo = channel.channelType === "solo";
+  // The row greys the agents after the name, which plain text can't, so its
+  // accessible name and its tile's tooltip say so in words.
+  const dmAgentsLabel =
+    channel.channelType === "dm" && dmAgents
+      ? `${channel.name}, with agents ${dmAgents}`
+      : undefined;
   const plainRow = (
     <ChannelSidebarRow
       channel={channel}
@@ -281,19 +286,17 @@ function ChannelSidebarItemCore({
             title={channel.name}
             details={session.channelDetails}
           />
-        ) : channel.channelType === "dm" && dmAgents ? (
+        ) : dmAgentsLabel ? (
           <>
-            <span className="sr-only">{`${channel.name}, with agents ${dmAgents}`}</span>
+            <span className="sr-only">{dmAgentsLabel}</span>
             <span aria-hidden="true">
               {channel.name}
-              <span className={styles.dmAgents}>
-                <RobotIcon size={14} />
-                {dmAgents}
-              </span>
+              <span className={styles.dmAgents}>, {dmAgents}</span>
             </span>
           </>
         ) : undefined
       }
+      tooltip={dmAgentsLabel}
       menuAction={menuAction}
       rowActionKind={rowActionKind}
       actionMenuOpen={actionsMenuOpen}
