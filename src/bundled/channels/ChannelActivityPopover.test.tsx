@@ -1022,6 +1022,22 @@ test("shared ChannelActivityPopoverHost works under StrictMode, closes hover pre
     ).not.toBeInTheDocument(),
   );
 
+  // After a press switch and close, later hover previews must NOT steal focus.
+  quiet.focus();
+  expect(quiet).toHaveFocus();
+  await user.unhover(studio);
+  await user.hover(beta);
+  await screen.findByRole("dialog", { name: "Activity in Beta" });
+  await user.hover(studio);
+  await screen.findByRole("dialog", { name: "Activity in Studio" });
+  expect(quiet).toHaveFocus();
+  await user.unhover(studio);
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "Activity in Studio" }),
+    ).not.toBeInTheDocument(),
+  );
+
   // Clearing activity closes an open popup.
   await user.unhover(studio);
   await user.hover(studio);

@@ -299,14 +299,14 @@ it("completes exit removal when a row is removed during a distant-reorder hide f
   );
 });
 
-it("keeps outgoing full rows mounted during a deferred reorder and notifies onOrderCommit when settled", async () => {
+it("reports intermediate and settled displayed orders across overlapping reorders", async () => {
   vi.useFakeTimers();
-  const committed: (readonly string[])[] = [];
+  const events: { ids: readonly string[]; settled: boolean }[] = [];
   const makeRows = (ids: string[], retained: Set<string>) => (
     <ChannelSidebarRows
       open
-      onOrderCommit={(next) => {
-        committed.push(next);
+      onDisplayedOrderChange={(next, settled) => {
+        events.push({ ids: next, settled });
       }}
     >
       {ids.map((id, index) =>
@@ -332,17 +332,32 @@ it("keeps outgoing full rows mounted during a deferred reorder and notifies onOr
   const view = render(
     makeRows(["a", "b", "c", "d", "e", "f"], new Set(["a", "b"])),
   );
-  // Activity promotes "f" to top while outgoing "a","b" remain full until commit.
-  view.rerender(makeRows(["f", "a", "b", "c", "d", "e"], new Set(["a", "b"])));
-  // Before the deferred reorder commits, outgoing visible rows stay full (not stubs).
-  const firstTwoBefore = [
-    ...view.container.querySelectorAll<HTMLElement>("[data-card-row]"),
-  ].slice(0, 2);
-  expect(firstTwoBefore.map((node) => node.textContent)).toEqual(["a", "b"]);
-  expect(
-    firstTwoBefore.every((node) => !node.hasAttribute("data-card-stub")),
-  ).toBe(true);
+  expect(events.at(-1)).toEqual({
+    ids: ["a", "b", "c", "d", "e", "f"],
+    settled: true,
+  });
+
+  // Sort 1: reverse (triggers distant fade).
+  view.rerender(
+    makeRows(["f", "e", "d", "c", "b", "a"], new Set(["a", "b", "f", "e"])),
+  );
+  await act(() => vi.advanceTimersByTimeAsync(200));
+
+  // Sort 2 arrives mid-fade: finishBatch commits the intermediate order first (settled: false).
+  view.rerender(
+    makeRows(
+      ["c", "d", "a", "b", "e", "f"],
+      new Set(["a", "b", "f", "e", "c", "d"]),
+    ),
+  );
+  await act(() => vi.advanceTimersByTimeAsync(500));
+  expect(events.some((e) => !e.settled)).toBe(true);
+
+  // Let the second batch settle completely.
   await act(() => vi.advanceTimersByTimeAsync(200));
   await act(() => vi.advanceTimersByTimeAsync(500));
-  expect(committed.at(-1)).toEqual(["f", "a", "b", "c", "d", "e"]);
+  expect(events.at(-1)).toEqual({
+    ids: ["c", "d", "a", "b", "e", "f"],
+    settled: true,
+  });
 });

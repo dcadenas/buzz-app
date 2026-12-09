@@ -142,14 +142,16 @@ const sameElement = (a: ReactElement, b: ReactElement | undefined) =>
 type ChannelSidebarRowsProps = {
   children: ReactElement[];
   open: boolean;
-  onOrderCommit?: ((ids: readonly string[]) => void) | undefined;
+  onDisplayedOrderChange?:
+    | ((ids: readonly string[], settled: boolean) => void)
+    | undefined;
 };
 
 /** Keep local movement short; fade distant jumps between their endpoints. */
 export const ChannelSidebarRows = memo(function ChannelSidebarRows({
   children,
   open,
-  onOrderCommit,
+  onDisplayedOrderChange,
 }: ChannelSidebarRowsProps) {
   const { active } = useDndContext();
   const reducedMotion = useSyncExternalStore(
@@ -161,8 +163,8 @@ export const ChannelSidebarRows = memo(function ChannelSidebarRows({
   const [order, setOrder] = useState(desired);
   const container = useRef<HTMLDivElement>(null);
   const positions = useRef<RowPositions>(new Map()).current;
-  const onOrderCommitRef = useRef(onOrderCommit);
-  onOrderCommitRef.current = onOrderCommit;
+  const onDisplayedOrderChangeRef = useRef(onDisplayedOrderChange);
+  onDisplayedOrderChangeRef.current = onDisplayedOrderChange;
   const updateOrder = useCallback(
     (next: string) => {
       // Visibility and text scaling can change geometry without changing indices.
@@ -198,11 +200,11 @@ export const ChannelSidebarRows = memo(function ChannelSidebarRows({
   stubKeys.current = currentStubKeys;
   const sameMembers =
     ids.length === children.length && ids.every((id) => byId.has(id));
-  useEffect(() => {
-    if (!onOrderCommitRef.current || order !== desired || fading.size > 0)
-      return;
-    const committed: string[] = JSON.parse(order);
-    onOrderCommitRef.current(committed);
+  useLayoutEffect(() => {
+    if (!onDisplayedOrderChangeRef.current) return;
+    const displayed: string[] = JSON.parse(order);
+    const settled = order === desired && fading.size === 0;
+    onDisplayedOrderChangeRef.current(displayed, settled);
   }, [order, desired, fading.size]);
   useLayoutEffect(() => {
     if (
@@ -306,7 +308,7 @@ function sameRows(
 ) {
   return (
     previous.open === next.open &&
-    previous.onOrderCommit === next.onOrderCommit &&
+    previous.onDisplayedOrderChange === next.onDisplayedOrderChange &&
     previous.children.length === next.children.length &&
     previous.children.every((row, index) =>
       sameElement(row, next.children[index]),

@@ -469,29 +469,49 @@ function WindowedSectionRows<T extends SectionChannel>({
 }) {
   const windowLimit = useSidebarCardWindow();
   const fullPrefix = windowLimit === undefined ? rows.length : windowLimit + 1;
-  // Keep outgoing visible-prefix rows full while ChannelSidebarRows defers and
-  // animates a reorder so clipped cards slide smoothly without collapsing slots.
-  const [retainedPrefix, setRetainedPrefix] = useState<readonly string[]>(() =>
-    rows.slice(0, fullPrefix).map((row) => row.id),
+  // Keep displayed orders in state and slice with the current fullPrefix and
+  // drafts.length during render: shrinking back from ALL/expanded re-stubs
+  // immediately, and overlapping sorts keep the union of active prefixes full
+  // until ChannelSidebarRows settles.
+  const [retainedOrders, setRetainedOrders] = useState<
+    readonly (readonly string[])[]
+  >(() => [rows.map((row) => row.id)]);
+  const handleDisplayedOrderChange = useCallback(
+    (displayed: readonly string[], settled: boolean) => {
+      const sameList = (a: readonly string[], b: readonly string[]) =>
+        a.length === b.length && a.every((id, index) => id === b[index]);
+      setRetainedOrders((previous) => {
+        if (settled) {
+          return previous.length === 1 &&
+            previous[0] &&
+            sameList(previous[0], displayed)
+            ? previous
+            : [displayed];
+        }
+        const last = previous.at(-1);
+        if (last && sameList(last, displayed)) return previous;
+        return [...previous, displayed];
+      });
+    },
+    [],
   );
-  const fullPrefixRef = useRef(fullPrefix);
-  fullPrefixRef.current = fullPrefix;
-  const draftCountRef = useRef(drafts.length);
-  draftCountRef.current = drafts.length;
-  const handleOrderCommit = useCallback((committed: readonly string[]) => {
-    const start = draftCountRef.current;
-    const next = committed.slice(start, start + fullPrefixRef.current);
-    setRetainedPrefix((previous) =>
-      previous.length === next.length &&
-      previous.every((id, index) => id === next[index])
-        ? previous
-        : next,
-    );
-  }, []);
-  const retainedSet = useMemo(() => new Set(retainedPrefix), [retainedPrefix]);
+  const retainedSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const order of retainedOrders) {
+      const end = Math.min(order.length, drafts.length + fullPrefix);
+      for (let i = drafts.length; i < end; i++) {
+        const id = order[i];
+        if (id !== undefined) set.add(id);
+      }
+    }
+    return set;
+  }, [retainedOrders, drafts.length, fullPrefix]);
   if (windowLimit === undefined || rows.length <= windowLimit + 1) {
     return (
-      <ChannelSidebarRows open={open} onOrderCommit={handleOrderCommit}>
+      <ChannelSidebarRows
+        open={open}
+        onDisplayedOrderChange={handleDisplayedOrderChange}
+      >
         {[...drafts, ...rows.map(renderRow)]}
       </ChannelSidebarRows>
     );
@@ -523,7 +543,10 @@ function WindowedSectionRows<T extends SectionChannel>({
     }
   }
   return (
-    <ChannelSidebarRows open={open} onOrderCommit={handleOrderCommit}>
+    <ChannelSidebarRows
+      open={open}
+      onDisplayedOrderChange={handleDisplayedOrderChange}
+    >
       {items}
     </ChannelSidebarRows>
   );

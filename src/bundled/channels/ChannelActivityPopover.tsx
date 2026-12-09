@@ -469,7 +469,11 @@ function SharedActivityPopover({ host }: { host: ActivityPopoverHost }) {
               token: (previous?.token ?? 0) + 1,
               triggerId,
             }));
+          } else {
+            setPressSwitchFocus(undefined);
           }
+        } else {
+          setPressSwitchFocus(undefined);
         }
       }}
     >
