@@ -403,6 +403,16 @@ function changedKeys<T>(
  * for a list nobody is typing into; read marks and user actions bypass it.
  */
 const INBOX_COALESCE_MS = 200;
+/** Inbox items are frozen, so a kept item's serialized form never changes. */
+const inboxJsonCache = new WeakMap<object, string>();
+const inboxJson = (item: object) => {
+  let json = inboxJsonCache.get(item);
+  if (json === undefined) {
+    json = JSON.stringify(item);
+    inboxJsonCache.set(item, json);
+  }
+  return json;
+};
 /** Kinds kept as evidence: messages, edits and deletions. */
 const ACCEPTED_KINDS: ReadonlySet<number> = new Set([
   9, 40002, 40008, 40003, 5, 9005,
@@ -1862,9 +1872,7 @@ export function createUnread({
           );
           const stable = contribution.map((item) => {
             const old = before.get(item.id);
-            return old && JSON.stringify(old) === JSON.stringify(item)
-              ? old
-              : item;
+            return old && inboxJson(old) === JSON.stringify(item) ? old : item;
           });
           inboxChannels.set(channel.id, {
             generation: indexGeneration,
