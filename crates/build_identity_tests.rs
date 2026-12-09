@@ -133,6 +133,9 @@ fn incremental_native_build_refreshes_dependency_and_git_only_changes() {
         "[workspace]\nmembers = [\"src-tauri\", \"dependency\"]\nresolver = \"2\"\n",
     )
     .unwrap();
+    // Offline, Cargo resolves a lockless serde afresh and refuses a yanked
+    // release; starting from the repository's lock keeps its cached version.
+    fs::write(root.join("Cargo.lock"), include_str!("../Cargo.lock")).unwrap();
     fs::write(
         native.join("Cargo.toml"),
         "[package]\nname = \"identity-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
