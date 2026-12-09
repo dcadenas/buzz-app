@@ -504,7 +504,8 @@ function HostedChannelActivityPopover({
   const present = useIsPresent();
   const generatedId = useId();
   const triggerId =
-    (trigger.props as { id?: string | undefined }).id ?? generatedId;
+    (trigger.props as { id?: string | undefined }).id ??
+    `base-ui-${generatedId}`;
   const subscribe = useCallback(
     (listener: () => void) =>
       session.unread.subscribeActivity(channelId, listener),
