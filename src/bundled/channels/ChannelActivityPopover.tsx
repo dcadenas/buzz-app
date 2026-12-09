@@ -317,9 +317,40 @@ export function ChannelActivityPopoverHost({
   );
 }
 
+function FocusPopupOnSwitch({
+  popupEl,
+  target,
+  payload,
+}: {
+  popupEl: { current: HTMLDivElement | null };
+  target: { token: number; triggerId: string } | undefined;
+  payload: string | undefined;
+}) {
+  const handled = useRef(0);
+  useLayoutEffect(() => {
+    if (
+      !target ||
+      payload !== target.triggerId ||
+      handled.current === target.token
+    )
+      return;
+    handled.current = target.token;
+    const popup = popupEl.current;
+    if (!popup) return;
+    const firstTabbable = popup.querySelector<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    (firstTabbable ?? popup).focus({ preventScroll: true });
+  }, [popupEl, target, payload]);
+  return null;
+}
+
 function SharedActivityPopover({ host }: { host: ActivityPopoverHost }) {
   const [open, setOpen] = useState(false);
   const [, setRevision] = useState(0);
+  const [pressSwitchFocus, setPressSwitchFocus] = useState<
+    { token: number; triggerId: string } | undefined
+  >(undefined);
   const activeId = useRef<string | undefined>(undefined);
   const popupEl = useRef<HTMLDivElement | null>(null);
   const actions =
@@ -415,6 +446,7 @@ function SharedActivityPopover({ host }: { host: ActivityPopoverHost }) {
           details.cancel();
           return;
         }
+        const wasPressedOpen = pressedOpen.current;
         pressedOpen.current = next && details.reason === "trigger-press";
         activeId.current = next ? triggerId : undefined;
         host.setPreviewId(
@@ -425,14 +457,18 @@ function SharedActivityPopover({ host }: { host: ActivityPopoverHost }) {
           handoff.current = false;
           if (entry)
             ensureActivityProfiles(entry.session, entry.items, entry.mentions);
-          // On an in-place press switch between rows, Base UI does not re-run
-          // initialFocus; move focus into the updated popup after commit.
-          if (switchedTrigger && details.reason === "trigger-press") {
-            const targetId = triggerId;
-            requestAnimationFrame(() => {
-              if (activeId.current === targetId)
-                popupEl.current?.focus({ preventScroll: true });
-            });
+          // Only manually focus on press→press switches; hover→press enables
+          // FloatingFocusManager so Base UI's native initialFocus handles it.
+          if (
+            switchedTrigger &&
+            wasPressedOpen &&
+            details.reason === "trigger-press" &&
+            triggerId
+          ) {
+            setPressSwitchFocus((previous) => ({
+              token: (previous?.token ?? 0) + 1,
+              triggerId,
+            }));
           }
         }
       }}
@@ -454,22 +490,29 @@ function SharedActivityPopover({ host }: { host: ActivityPopoverHost }) {
             finalFocus={() => !handoff.current}
           >
             {open && entry && (
-              <ActivityPopupBody
-                session={entry.session}
-                channelId={entry.channelId}
-                channelName={entry.channelName}
-                activeAgents={entry.activeAgents}
-                agentProfiles={entry.agentProfiles}
-                items={entry.items}
-                mentions={entry.mentions}
-                stale={entry.stale}
-                handoff={handoff}
-                close={close}
-                onOpenWorkingAgent={entry.onOpenWorkingAgent}
-                onOpenAgentActivity={entry.onOpenAgentActivity}
-                onOpenThread={entry.onOpenThread}
-                onOpenMention={entry.onOpenMention}
-              />
+              <>
+                <ActivityPopupBody
+                  session={entry.session}
+                  channelId={entry.channelId}
+                  channelName={entry.channelName}
+                  activeAgents={entry.activeAgents}
+                  agentProfiles={entry.agentProfiles}
+                  items={entry.items}
+                  mentions={entry.mentions}
+                  stale={entry.stale}
+                  handoff={handoff}
+                  close={close}
+                  onOpenWorkingAgent={entry.onOpenWorkingAgent}
+                  onOpenAgentActivity={entry.onOpenAgentActivity}
+                  onOpenThread={entry.onOpenThread}
+                  onOpenMention={entry.onOpenMention}
+                />
+                <FocusPopupOnSwitch
+                  popupEl={popupEl}
+                  target={pressSwitchFocus}
+                  payload={payload}
+                />
+              </>
             )}
           </PopoverPopup>
         );

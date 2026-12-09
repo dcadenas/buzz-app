@@ -990,7 +990,40 @@ test("shared ChannelActivityPopoverHost works under StrictMode, closes hover pre
     ).not.toBeInTheDocument(),
   );
 
+  // Hover→press switch: focus Beta, hover Studio (preview), press Enter on Beta;
+  // Base UI's native initialFocus focuses Beta's first tabbable item (not the dialog container).
+  beta.focus();
+  await user.hover(studio);
+  await screen.findByRole("dialog", { name: "Activity in Studio" });
+  await user.keyboard("{Enter}");
+  const betaDialog = await screen.findByRole("dialog", {
+    name: "Activity in Beta",
+  });
+  const betaItem = within(betaDialog).getByRole("button", {
+    name: /Open unread thread from/,
+  });
+  await waitFor(() => expect(betaItem).toHaveFocus());
+
+  // Press→press virtual click switch: Studio's first tabbable item takes focus synchronously.
+  act(() => {
+    studio.click();
+  });
+  const studioSwitched = await screen.findByRole("dialog", {
+    name: "Activity in Studio",
+  });
+  const studioItem = within(studioSwitched).getByRole("button", {
+    name: /Open unread thread from/,
+  });
+  await waitFor(() => expect(studioItem).toHaveFocus());
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "Activity in Studio" }),
+    ).not.toBeInTheDocument(),
+  );
+
   // Clearing activity closes an open popup.
+  await user.unhover(studio);
   await user.hover(studio);
   const closingDialog = await screen.findByRole("dialog", {
     name: "Activity in Studio",

@@ -139,12 +139,17 @@ const sameElement = (a: ReactElement, b: ReactElement | undefined) =>
   a.key === b.key &&
   sameProps(a.props as Props, b.props as Props);
 
-type ChannelSidebarRowsProps = { children: ReactElement[]; open: boolean };
+type ChannelSidebarRowsProps = {
+  children: ReactElement[];
+  open: boolean;
+  onOrderCommit?: ((ids: readonly string[]) => void) | undefined;
+};
 
 /** Keep local movement short; fade distant jumps between their endpoints. */
 export const ChannelSidebarRows = memo(function ChannelSidebarRows({
   children,
   open,
+  onOrderCommit,
 }: ChannelSidebarRowsProps) {
   const { active } = useDndContext();
   const reducedMotion = useSyncExternalStore(
@@ -156,6 +161,8 @@ export const ChannelSidebarRows = memo(function ChannelSidebarRows({
   const [order, setOrder] = useState(desired);
   const container = useRef<HTMLDivElement>(null);
   const positions = useRef<RowPositions>(new Map()).current;
+  const onOrderCommitRef = useRef(onOrderCommit);
+  onOrderCommitRef.current = onOrderCommit;
   const updateOrder = useCallback(
     (next: string) => {
       // Visibility and text scaling can change geometry without changing indices.
@@ -188,17 +195,15 @@ export const ChannelSidebarRows = memo(function ChannelSidebarRows({
       .map((child) => String(child.key)),
   );
   const stubKeys = useRef<Set<string>>(currentStubKeys);
-  const displayedStubKeys = useRef<Set<string>>(currentStubKeys);
   stubKeys.current = currentStubKeys;
-  const stubBoundaryChanged =
-    order !== desired &&
-    ids.some(
-      (id) => displayedStubKeys.current.has(id) !== currentStubKeys.has(id),
-    );
   const sameMembers =
-    ids.length === children.length &&
-    ids.every((id) => byId.has(id)) &&
-    !stubBoundaryChanged;
+    ids.length === children.length && ids.every((id) => byId.has(id));
+  useEffect(() => {
+    if (!onOrderCommitRef.current || order !== desired || fading.size > 0)
+      return;
+    const committed: string[] = JSON.parse(order);
+    onOrderCommitRef.current(committed);
+  }, [order, desired, fading.size]);
   useLayoutEffect(() => {
     if (
       !animated ||
@@ -210,7 +215,6 @@ export const ChannelSidebarRows = memo(function ChannelSidebarRows({
       target.current = desired;
       pending.current.clear();
       batchStart.current = null;
-      displayedStubKeys.current = stubKeys.current;
       if (order !== desired) updateOrder(desired);
       setFading((previous) => (previous.size ? new Set() : previous));
       return;
@@ -302,6 +306,7 @@ function sameRows(
 ) {
   return (
     previous.open === next.open &&
+    previous.onOrderCommit === next.onOrderCommit &&
     previous.children.length === next.children.length &&
     previous.children.every((row, index) =>
       sameElement(row, next.children[index]),

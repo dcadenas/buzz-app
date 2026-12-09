@@ -26,7 +26,6 @@ import {
   type SoloDraft,
 } from "../../features/channel-navigation/routes";
 import {
-  isValidElement,
   memo,
   useCallback,
   useEffect,
@@ -128,8 +127,12 @@ import {
 } from "../../shared/design-system/icons";
 import { ChannelReadMenuItem } from "./ChannelReadMenuItem";
 import { ChannelCopyLinkMenuItem } from "./ChannelCopyLinkMenuItem";
-import { ChannelSidebarItem } from "./ChannelSidebarItem";
+import {
+  ChannelSidebarItem,
+  useContributedSidebarRow,
+} from "./ChannelSidebarItem";
 import { TeamRowControlMenuItems } from "../../features/channel-navigation/RegionChannelGroup";
+import { evaluateSidebarRowRender } from "../../features/channel-navigation/SidebarRowRenderer";
 import { ChannelSidebarRows } from "../../features/channel-navigation/ChannelSidebarRows";
 import { activeChannelRows } from "../../features/channel-navigation/active-channel-rows";
 import { type UnreadDmPreview, unreadPreviews } from "./SidebarUnread";
@@ -301,31 +304,102 @@ function useReleaseOnLeave(channelId: string | undefined, release: () => void) {
 const STUB_RENDER_SENTINEL = <span />;
 type SectionChannel = Parameters<typeof sidebarRow>[0];
 
-function isStubHiddenByContributions(
-  rowContributions: readonly RegisteredSidebarRows[],
-  channel: SectionChannel,
-  sectionKey: string,
-  session: RelaySession,
-  selected: boolean,
-): boolean {
-  let result: ReactElement | null = STUB_RENDER_SENTINEL;
-  const data = sidebarRow(
-    channel,
-    pluginRowSectionKey(channel, sectionKey),
-    session.unread.snapshot({ kind: "channel", channelId: channel.id }),
-    selected,
+function StubRowShell({
+  ref,
+  channelId,
+  ordinary,
+  hidden,
+  onSelect,
+}: {
+  ref?: Ref<HTMLDivElement> | undefined;
+  channelId: string;
+  ordinary: boolean;
+  hidden: boolean;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <div
+      ref={ref}
+      data-card-row=""
+      data-card-stub=""
+      data-card-clipped=""
+      data-ordinary={ordinary ? "" : undefined}
+      inert
+      aria-hidden="true"
+      style={{ display: "none" }}
+    >
+      {!hidden && (
+        <button
+          type="button"
+          data-channel-id={channelId}
+          tabIndex={-1}
+          onClick={() => onSelect(channelId)}
+        />
+      )}
+    </div>
   );
-  try {
-    for (const entry of rowContributions) {
-      if (!entry.render) continue;
-      result = entry.render(data, result);
-      if (result !== null && !isValidElement(result)) return false;
-    }
-  } catch {
-    return false;
-  }
-  return result === null;
 }
+
+const ContributedStubRow = memo(function ContributedStubRow({
+  ref,
+  session,
+  channel,
+  sectionKey,
+  rowContributions,
+  onHiddenChange,
+  onSelect,
+}: {
+  ref?: Ref<HTMLDivElement> | undefined;
+  session: RelaySession;
+  channel: SectionChannel;
+  sectionKey: string;
+  rowContributions: readonly RegisteredSidebarRows[];
+  onHiddenChange: (id: string, hidden: boolean) => () => void;
+  onSelect: (id: string) => void;
+}) {
+  const dm = channel.channelType === "dm";
+  const { ordinary } = useUnreadState(session, channel.id, dm);
+  const row = useContributedSidebarRow(session, channel, sectionKey, false);
+  const hidden =
+    evaluateSidebarRowRender(row, rowContributions, STUB_RENDER_SENTINEL) ===
+    null;
+  useLayoutEffect(() => {
+    return onHiddenChange(channel.id, hidden);
+  }, [onHiddenChange, channel.id, hidden]);
+  return (
+    <StubRowShell
+      ref={ref}
+      channelId={channel.id}
+      ordinary={ordinary}
+      hidden={hidden}
+      onSelect={onSelect}
+    />
+  );
+});
+
+const PlainStubRow = memo(function PlainStubRow({
+  ref,
+  session,
+  channel,
+  onSelect,
+}: {
+  ref?: Ref<HTMLDivElement> | undefined;
+  session: RelaySession;
+  channel: SectionChannel;
+  onSelect: (id: string) => void;
+}) {
+  const dm = channel.channelType === "dm";
+  const { ordinary } = useUnreadState(session, channel.id, dm);
+  return (
+    <StubRowShell
+      ref={ref}
+      channelId={channel.id}
+      ordinary={ordinary}
+      hidden={false}
+      onSelect={onSelect}
+    />
+  );
+});
 
 const StubRow = memo(function StubRow({
   ref,
@@ -345,41 +419,26 @@ const StubRow = memo(function StubRow({
   onHiddenChange: (id: string, hidden: boolean) => () => void;
   onSelect: (id: string) => void;
 }) {
-  const dm = channel.channelType === "dm";
-  const { ordinary } = useUnreadState(session, channel.id, dm);
-  const hasRenderers = rowContributions.some((entry) => !!entry.render);
-  const hidden = hasRenderers
-    ? isStubHiddenByContributions(
-        rowContributions,
-        channel,
-        sectionKey,
-        session,
-        false,
-      )
-    : false;
-  useLayoutEffect(() => {
-    if (!hasRenderers) return;
-    return onHiddenChange(channel.id, hidden);
-  }, [hasRenderers, onHiddenChange, channel.id, hidden]);
-  if (hidden) return null;
-  return (
-    <div
-      ref={ref}
-      data-card-row=""
-      data-card-stub=""
-      data-card-clipped=""
-      data-ordinary={ordinary ? "" : undefined}
-      inert
-      aria-hidden="true"
-      style={{ display: "none" }}
-    >
-      <button
-        type="button"
-        data-channel-id={channel.id}
-        tabIndex={-1}
-        onClick={() => onSelect(channel.id)}
+  if (rowContributions.some((entry) => !!entry.render)) {
+    return (
+      <ContributedStubRow
+        ref={ref}
+        session={session}
+        channel={channel}
+        sectionKey={sectionKey}
+        rowContributions={rowContributions}
+        onHiddenChange={onHiddenChange}
+        onSelect={onSelect}
       />
-    </div>
+    );
+  }
+  return (
+    <PlainStubRow
+      ref={ref}
+      session={session}
+      channel={channel}
+      onSelect={onSelect}
+    />
   );
 });
 
@@ -409,23 +468,44 @@ function WindowedSectionRows<T extends SectionChannel>({
   renderRow: (row: T) => ReactElement;
 }) {
   const windowLimit = useSidebarCardWindow();
+  const fullPrefix = windowLimit === undefined ? rows.length : windowLimit + 1;
+  // Keep outgoing visible-prefix rows full while ChannelSidebarRows defers and
+  // animates a reorder so clipped cards slide smoothly without collapsing slots.
+  const [retainedPrefix, setRetainedPrefix] = useState<readonly string[]>(() =>
+    rows.slice(0, fullPrefix).map((row) => row.id),
+  );
+  const fullPrefixRef = useRef(fullPrefix);
+  fullPrefixRef.current = fullPrefix;
+  const draftCountRef = useRef(drafts.length);
+  draftCountRef.current = drafts.length;
+  const handleOrderCommit = useCallback((committed: readonly string[]) => {
+    const start = draftCountRef.current;
+    const next = committed.slice(start, start + fullPrefixRef.current);
+    setRetainedPrefix((previous) =>
+      previous.length === next.length &&
+      previous.every((id, index) => id === next[index])
+        ? previous
+        : next,
+    );
+  }, []);
+  const retainedSet = useMemo(() => new Set(retainedPrefix), [retainedPrefix]);
   if (windowLimit === undefined || rows.length <= windowLimit + 1) {
     return (
-      <ChannelSidebarRows open={open}>
+      <ChannelSidebarRows open={open} onOrderCommit={handleOrderCommit}>
         {[...drafts, ...rows.map(renderRow)]}
       </ChannelSidebarRows>
     );
   }
-  // Keep full ChannelSidebarItem rows for visible items (0..windowLimit) and
-  // any open/renaming/held/needs-you row, and lightweight inert stubs for
-  // clipped rows past the edge in exact logical order so Option+Up/Down
-  // stepping, row counts, and kept-row identity never break.
-  const fullPrefix = windowLimit + 1;
   const items: ReactElement[] = [...drafts];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     if (!row) continue;
-    if (i < fullPrefix || keepIds.has(row.id) || needsYouIds.has(row.id)) {
+    if (
+      i < fullPrefix ||
+      retainedSet.has(row.id) ||
+      keepIds.has(row.id) ||
+      needsYouIds.has(row.id)
+    ) {
       items.push(renderRow(row));
     } else {
       items.push(
@@ -442,7 +522,11 @@ function WindowedSectionRows<T extends SectionChannel>({
       );
     }
   }
-  return <ChannelSidebarRows open={open}>{items}</ChannelSidebarRows>;
+  return (
+    <ChannelSidebarRows open={open} onOrderCommit={handleOrderCommit}>
+      {items}
+    </ChannelSidebarRows>
+  );
 }
 
 export function ChannelInventory({

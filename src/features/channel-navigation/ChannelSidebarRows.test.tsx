@@ -299,12 +299,18 @@ it("completes exit removal when a row is removed during a distant-reorder hide f
   );
 });
 
-it("commits immediately when a reorder crosses the stub/full window boundary", () => {
+it("keeps outgoing full rows mounted during a deferred reorder and notifies onOrderCommit when settled", async () => {
   vi.useFakeTimers();
-  const makeWindowed = (ids: string[]) => (
-    <ChannelSidebarRows open>
+  const committed: (readonly string[])[] = [];
+  const makeRows = (ids: string[], retained: Set<string>) => (
+    <ChannelSidebarRows
+      open
+      onOrderCommit={(next) => {
+        committed.push(next);
+      }}
+    >
       {ids.map((id, index) =>
-        index < 2 ? (
+        index < 2 || retained.has(id) ? (
           <div key={id} data-channel-sidebar-row="">
             <button type="button">{id}</button>
           </div>
@@ -323,19 +329,20 @@ it("commits immediately when a reorder crosses the stub/full window boundary", (
       )}
     </ChannelSidebarRows>
   );
-  const view = render(makeWindowed(["a", "b", "c", "d", "e", "f"]));
-  // Reverse order: previous full rows a,b become stubs and f,e become full.
-  view.rerender(makeWindowed(["f", "e", "d", "c", "b", "a"]));
-  const visibleRows = [
-    ...view.container.querySelectorAll<HTMLElement>(
-      "[data-channel-sidebar-row]",
-    ),
-  ].map((node) => node.textContent);
-  expect(visibleRows).toEqual(["f", "e"]);
-  const firstTwo = [
+  const view = render(
+    makeRows(["a", "b", "c", "d", "e", "f"], new Set(["a", "b"])),
+  );
+  // Activity promotes "f" to top while outgoing "a","b" remain full until commit.
+  view.rerender(makeRows(["f", "a", "b", "c", "d", "e"], new Set(["a", "b"])));
+  // Before the deferred reorder commits, outgoing visible rows stay full (not stubs).
+  const firstTwoBefore = [
     ...view.container.querySelectorAll<HTMLElement>("[data-card-row]"),
   ].slice(0, 2);
-  expect(firstTwo.every((node) => !node.hasAttribute("data-card-stub"))).toBe(
-    true,
-  );
+  expect(firstTwoBefore.map((node) => node.textContent)).toEqual(["a", "b"]);
+  expect(
+    firstTwoBefore.every((node) => !node.hasAttribute("data-card-stub")),
+  ).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(200));
+  await act(() => vi.advanceTimersByTimeAsync(500));
+  expect(committed.at(-1)).toEqual(["f", "a", "b", "c", "d", "e"]);
 });
