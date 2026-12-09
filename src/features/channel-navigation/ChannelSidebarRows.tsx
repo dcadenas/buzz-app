@@ -200,11 +200,19 @@ export const ChannelSidebarRows = memo(function ChannelSidebarRows({
   stubKeys.current = currentStubKeys;
   const sameMembers =
     ids.length === children.length && ids.every((id) => byId.has(id));
+  // Intermediate (unsettled) order commits notify synchronously before paint so
+  // overlapping reorders keep the union of active prefixes full without gaps.
   useLayoutEffect(() => {
     if (!onDisplayedOrderChangeRef.current) return;
-    const displayed: string[] = JSON.parse(order);
-    const settled = order === desired && fading.size === 0;
-    onDisplayedOrderChangeRef.current(displayed, settled);
+    if (order === desired && fading.size === 0) return;
+    onDisplayedOrderChangeRef.current(JSON.parse(order), false);
+  }, [order, desired, fading.size]);
+  // Settled order notifications run passively after paint so clicks/double-clicks
+  // never trigger a synchronous layout flush.
+  useEffect(() => {
+    if (!onDisplayedOrderChangeRef.current) return;
+    if (order !== desired || fading.size > 0) return;
+    onDisplayedOrderChangeRef.current(JSON.parse(order), true);
   }, [order, desired, fading.size]);
   useLayoutEffect(() => {
     if (

@@ -37,7 +37,7 @@ const never = () => () => {};
 const sizesKey = "sidebar:card-sizes";
 /** Conversations a card shows until its grip is dragged, and after full is
  * toggled off. */
-const DEFAULT_SIZE = 7;
+export const DEFAULT_SIZE = 7;
 /** The saved size of a card opened full. */
 const ALL = Number.MAX_SAFE_INTEGER;
 /** Where a community stood on the tour, kept once known: "earlier" (from the

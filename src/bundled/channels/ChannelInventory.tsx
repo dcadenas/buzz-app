@@ -163,7 +163,7 @@ import {
 } from "./sidebar-sections";
 import { activityTranscript } from "./working-agents";
 import { SidebarCard } from "../../features/channel-navigation/SidebarCard";
-import { useSidebarCardWindow } from "./SidebarCardResize";
+import { DEFAULT_SIZE, useSidebarCardWindow } from "./SidebarCardResize";
 import { useUnreadState } from "./UnreadBadge";
 import {
   ContributionBoundary,
@@ -468,6 +468,7 @@ function WindowedSectionRows<T extends SectionChannel>({
   renderRow: (row: T) => ReactElement;
 }) {
   const windowLimit = useSidebarCardWindow();
+  const mayWindow = sectionKey !== "solo" && rows.length > DEFAULT_SIZE + 1;
   const fullPrefix = windowLimit === undefined ? rows.length : windowLimit + 1;
   // Keep displayed orders in state and slice with the current fullPrefix and
   // drafts.length during render: shrinking back from ALL/expanded re-stubs
@@ -496,6 +497,7 @@ function WindowedSectionRows<T extends SectionChannel>({
     [],
   );
   const retainedSet = useMemo(() => {
+    if (!mayWindow) return undefined;
     const set = new Set<string>();
     for (const order of retainedOrders) {
       const end = Math.min(order.length, drafts.length + fullPrefix);
@@ -505,12 +507,14 @@ function WindowedSectionRows<T extends SectionChannel>({
       }
     }
     return set;
-  }, [retainedOrders, drafts.length, fullPrefix]);
+  }, [mayWindow, retainedOrders, drafts.length, fullPrefix]);
   if (windowLimit === undefined || rows.length <= windowLimit + 1) {
     return (
       <ChannelSidebarRows
         open={open}
-        onDisplayedOrderChange={handleDisplayedOrderChange}
+        onDisplayedOrderChange={
+          mayWindow ? handleDisplayedOrderChange : undefined
+        }
       >
         {[...drafts, ...rows.map(renderRow)]}
       </ChannelSidebarRows>
@@ -522,7 +526,7 @@ function WindowedSectionRows<T extends SectionChannel>({
     if (!row) continue;
     if (
       i < fullPrefix ||
-      retainedSet.has(row.id) ||
+      retainedSet?.has(row.id) ||
       keepIds.has(row.id) ||
       needsYouIds.has(row.id)
     ) {
