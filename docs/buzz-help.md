@@ -324,6 +324,8 @@ if that desktop app is up and running.
 ## Agents
 
 - Select your agent’s avatar next to Search to start a private Solo chat.
+  A one-time **Pinned agents tour** introduces temporary chats, dragging context,
+  and keeping a chat. Replay it from the agent menu beside **Edit list**.
   Pinned agents replace the Bestie sidebar shortcut; its existing DM appears
   in **Direct messages** again, with the same history and workspace filing.
   Bestie settings, memory and check-ins keep working; old Bestie destinations
