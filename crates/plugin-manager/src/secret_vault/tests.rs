@@ -504,6 +504,176 @@ fn a_failed_publication_keeps_the_old_vault_or_reports_uncertainty() {
 }
 
 #[test]
+fn a_form_saves_only_through_its_gate_and_over_the_row_it_saw() {
+    let f = fixture();
+    let status = |vault: &Vault| vault.status(A, &ns("p"), PLUGIN, &api());
+    let (state, absent) = status(&f.vault).unwrap();
+    assert_eq!(state, SlotState::Missing);
+    let refuse: Gate<'_> = &mut |_publish| Err(Error::Closed);
+    let save = |value: &[u8], seen: &Fingerprint, gate: Gate<'_>| {
+        f.vault
+            .save_checked(A, &ns("p"), PLUGIN, &api(), value, Some(seen), gate)
+    };
+    // Another profile's row of the same owner.
+    let other = |value: &[u8]| f.vault.save(A, &ns("q"), PLUGIN, &api(), value).unwrap();
+    // A form closed before the rename saves nothing, even a first vault.
+    assert_eq!(save(VALUE, &absent, refuse), Err(Error::Closed));
+    assert_eq!(f.file(A), None);
+    assert_eq!(f.owner_files(), [format!("{A}.lock")]);
+    // Another row made the first vault since the form looked, and this slot
+    // is still missing: the form saves into that vault.
+    other(b"other");
+    let allow: Gate<'_> = &mut |publish| publish();
+    save(VALUE, &absent, allow).unwrap();
+    f.keys.calls();
+    let (state, saved) = status(&f.vault).unwrap();
+    assert_eq!(state, SlotState::Saved);
+    // Other rows may change; this slot's row changing refuses, writing nothing.
+    other(b"changed");
+    let before = f.file(A).unwrap();
+    let allow: Gate<'_> = &mut |publish| publish();
+    assert_eq!(save(b"new", &absent, allow), Err(Error::Changed));
+    let refuse: Gate<'_> = &mut |_publish| Err(Error::Closed);
+    assert_eq!(save(b"new", &saved, refuse), Err(Error::Closed));
+    assert_eq!(f.file(A).unwrap(), before);
+    assert_eq!(f.owner_files(), [format!("{A}.lock"), format!("{A}.vault")]);
+    let allow: Gate<'_> = &mut |publish| publish();
+    save(b"new", &saved, allow).unwrap();
+    assert_eq!(
+        f.vault
+            .read(A, &ns("p"), PLUGIN, &api())
+            .unwrap()
+            .as_slice(),
+        b"new"
+    );
+    let allow: Gate<'_> = &mut |publish| publish();
+    assert_eq!(save(b"newer", &saved, allow), Err(Error::Changed));
+    // Once a form saw a vault, a Reset and any vault made after it differ,
+    // even for a row that vault didn't have.
+    let (state, current) = f.vault.status(A, &ns("r"), PLUGIN, &api()).unwrap();
+    assert_eq!(state, SlotState::Missing);
+    f.vault.reset(A).unwrap();
+    let save_r = |seen: &Fingerprint| {
+        f.vault.save_checked(
+            A,
+            &ns("r"),
+            PLUGIN,
+            &api(),
+            b"newer",
+            Some(seen),
+            &mut |publish| publish(),
+        )
+    };
+    assert_eq!(save_r(&current), Err(Error::Changed));
+    other(b"other");
+    assert_eq!(save_r(&current), Err(Error::Changed));
+    f.vault.save(A, &ns("p"), PLUGIN, &api(), b"new").unwrap();
+    f.keys.calls();
+    // Clearing goes through the gate too.
+    let refuse: Gate<'_> = &mut |_publish| Err(Error::Closed);
+    assert_eq!(
+        f.vault.clear_checked(A, &ns("p"), PLUGIN, "api", refuse),
+        Err(Error::Closed)
+    );
+    assert_eq!(status(&f.vault).unwrap().0, SlotState::Saved);
+    // Unreadable is shown as such, never as missing; a store failure is an error.
+    f.refuse(A, StoreError::Denied);
+    assert_eq!(
+        status(&f.vault).err(),
+        Some(Error::Store(StoreError::Denied))
+    );
+    f.keys.refuse.lock().unwrap().clear();
+    f.put(A, b"not a key");
+    assert_eq!(status(&f.vault).unwrap().0, SlotState::Unreadable);
+    f.edit(A, |json| json["entries"] = serde_json::json!("nope"));
+    assert_eq!(status(&f.vault).unwrap().0, SlotState::Unreadable);
+    assert!(f.keys.calls().iter().all(|call| !call.starts_with("add")));
+}
+
+#[test]
+fn an_owner_that_cant_take_a_save_is_unreadable_until_reset() {
+    let f = fixture();
+    let status = |slot: &SecretSlot| f.vault.status(A, &ns("p"), PLUGIN, slot).unwrap().0;
+    f.vault.save(A, &ns("p"), PLUGIN, &api(), VALUE).unwrap();
+    f.vault.clear(A, &ns("p"), PLUGIN, "api").unwrap();
+    // An empty vault with its key still saves.
+    assert_eq!(status(&api()), SlotState::Missing);
+    // Its key is lost: nothing can be saved, so no row is merely missing,
+    // whether the vault is empty or holds only other slots.
+    f.keys.delete(&f.account(A)).unwrap();
+    assert_eq!(status(&api()), SlotState::Unreadable);
+    assert_eq!(
+        f.vault.save(A, &ns("p"), PLUGIN, &api(), VALUE),
+        Err(Error::Unreadable)
+    );
+    let other = slot("other", "https://api.example.com");
+    f.vault.reset(A).unwrap();
+    f.vault.save(A, &ns("p"), PLUGIN, &other, VALUE).unwrap();
+    f.put(A, b"not a key");
+    assert_eq!(status(&api()), SlotState::Unreadable);
+    // A store that only refuses for now is an error, not unreadable.
+    f.refuse(A, StoreError::Denied);
+    assert_eq!(
+        f.vault.status(A, &ns("p"), PLUGIN, &api()).err(),
+        Some(Error::Store(StoreError::Denied))
+    );
+    f.keys.refuse.lock().unwrap().clear();
+
+    // Reset deletes nothing unless allowed at the moment it would start.
+    assert_eq!(
+        f.vault.reset_checked(A, &mut || {
+            assert_eq!(f.root.manage().err(), Some(Error::Busy));
+            assert!(f.has(A));
+            Err(Error::Closed)
+        }),
+        Err(Error::Closed)
+    );
+    assert!(f.has(A) && f.file(A).is_some());
+    f.vault.reset_checked(A, &mut || Ok(())).unwrap();
+    assert!(!f.has(A) && f.file(A).is_none());
+    assert_eq!(status(&api()), SlotState::Missing);
+}
+
+#[test]
+fn a_form_closed_while_the_key_store_blocks_never_publishes() {
+    let f = fixture();
+    let (_, absent) = f.vault.status(A, &ns("p"), PLUGIN, &api()).unwrap();
+    let (started_tx, started) = mpsc::channel();
+    let (release, release_rx) = mpsc::channel();
+    *f.keys.gate.lock().unwrap() = Some((started_tx, release_rx));
+    let closed = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let save = scope.spawn(|| {
+            f.vault.save_checked(
+                A,
+                &ns("p"),
+                PLUGIN,
+                &api(),
+                VALUE,
+                Some(&absent),
+                &mut |publish| {
+                    if closed.load(std::sync::atomic::Ordering::SeqCst) {
+                        return Err(Error::Closed);
+                    }
+                    publish()
+                },
+            )
+        });
+        started.recv().unwrap();
+        closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        // The worker keeps its locks until the key store returns.
+        assert_eq!(f.root.manage().err(), Some(Error::Busy));
+        release.send(()).unwrap();
+        assert_eq!(save.join().unwrap(), Err(Error::Closed));
+    });
+    assert_eq!(f.file(A), None);
+    assert_eq!(f.owner_files(), [format!("{A}.lock")]);
+    // The key it added stays registered for the next save.
+    assert!(f.has(A));
+    f.vault.save(A, &ns("p"), PLUGIN, &api(), VALUE).unwrap();
+}
+
+#[test]
 fn a_running_save_holds_its_locks_until_it_returns() {
     let f = fixture();
     let (started_tx, started) = mpsc::channel();

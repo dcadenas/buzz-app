@@ -170,6 +170,10 @@ pub enum Error {
     /// The plugin home's saved credentials belong to Buzz data kept
     /// somewhere else; they can't be used, cleared or reset here.
     Foreign,
+    /// The saved credentials changed after the form was opened.
+    Changed,
+    /// The form closed or stopped being current before saving.
+    Closed,
     Io(String),
 }
 impl std::fmt::Display for Error {
@@ -184,7 +188,9 @@ impl std::fmt::Display for Error {
             Self::Unreadable => {
                 f.write_str("The saved credential can't be read; reset saved plugin credentials")
             }
-            Self::Store(error) => write!(f, "Secure storage failed: {error:?}"),
+            // Public text stays fixed: OS store and file errors can name
+            // paths or accounts. Debug keeps the detail for local logs.
+            Self::Store(_) => f.write_str("Secure storage failed; try again"),
             Self::Invalid(what) => write!(f, "Saved plugin credentials are unreadable: {what}"),
             Self::Value => f.write_str("A credential must be 1–512 visible ASCII characters"),
             Self::Full => f.write_str("Too many saved plugin credentials"),
@@ -197,7 +203,11 @@ impl std::fmt::Display for Error {
             Self::Foreign => f.write_str(
                 "Saved plugin credentials in this plugin folder belong to Buzz data kept elsewhere",
             ),
-            Self::Io(error) => write!(f, "Saved plugin credentials: {error}"),
+            Self::Changed => f.write_str("Saved credentials changed; open the form again"),
+            Self::Closed => f.write_str("The form closed before saving; nothing changed"),
+            Self::Io(_) => {
+                f.write_str("Saved plugin credentials couldn't be read or written; try again")
+            }
         }
     }
 }
@@ -665,6 +675,9 @@ impl Root {
     }
 
     fn write_owner(&self, viewer: &str, owner: &OwnerFile) -> Result<()> {
+        self.write_owner_gated(viewer, owner, &mut |publish| publish())
+    }
+    fn write_owner_gated(&self, viewer: &str, owner: &OwnerFile, gate: Gate<'_>) -> Result<()> {
         let bytes = serde_json::to_vec(owner).map_err(|e| Error::Io(e.to_string()))?;
         if bytes.len() as u64 > MAX_FILE {
             return Err(Error::Full);
@@ -674,6 +687,7 @@ impl Root {
             &format!("{viewer}.vault"),
             &format!("{viewer}.vault."),
             &bytes,
+            gate,
         )
     }
 
@@ -1203,6 +1217,75 @@ pub fn policies(slots: &[SecretSlot]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// One slot's saved row as a form saw it, with the vault it was in: what a
+/// later save of that slot must still find. Other rows may change freely.
+/// A missing row is only what was observed under the vault's locks; the vault
+/// format doesn't authenticate which rows it lists.
+#[derive(Clone, Debug)]
+pub struct Fingerprint(Seen);
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Seen {
+    NoVault,
+    Vault {
+        /// The vault's ID and key check: a Reset or new key changes them.
+        vault: [u8; 32],
+        /// The row's policy, nonce and ciphertext; `None` when it has none.
+        row: Option<[u8; 32]>,
+    },
+    /// Couldn't be read; never matches.
+    Unknown,
+}
+impl Fingerprint {
+    /// `owner` as read: `None` when it was unreadable.
+    fn of(owner: Option<Option<&OwnerFile>>, namespace: &str, plugin: &str, slot: &str) -> Self {
+        Self(match owner {
+            None => Seen::Unknown,
+            Some(None) => Seen::NoVault,
+            Some(Some(owner)) => Seen::Vault {
+                vault: digest(&[
+                    owner.vault_id.as_bytes(),
+                    owner.key_check.nonce.as_bytes(),
+                    owner.key_check.ciphertext.as_bytes(),
+                ]),
+                row: owner
+                    .entries
+                    .iter()
+                    .find(|e| e.namespace == namespace && e.plugin == plugin && e.slot == slot)
+                    .map(|e| {
+                        digest(&[
+                            e.policy_hash.as_bytes(),
+                            e.nonce.as_bytes(),
+                            e.ciphertext.as_bytes(),
+                        ])
+                    }),
+            },
+        })
+    }
+    fn admits(&self, now: &Self) -> bool {
+        match (&self.0, &now.0) {
+            (Seen::Unknown, _) | (_, Seen::Unknown) => false,
+            // Another save made the first vault since; the row is still missing.
+            (Seen::NoVault, Seen::Vault { row: None, .. }) => true,
+            (seen, now) => seen == now,
+        }
+    }
+}
+
+/// What a slot holds, for display; never the credential.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SlotState {
+    Saved,
+    Missing,
+    Unreadable,
+}
+
+/// The last step of a write: given the rename that publishes it, decides
+/// whether it happens and runs it, returning its result. Whatever it holds
+/// while running the rename orders the write against everything else that
+/// takes it. Refusing leaves the old file in place.
+pub type Gate<'a> = &'a mut dyn FnMut(&mut dyn FnMut() -> Result<()>) -> Result<()>;
+
 /// One native app's credential custody for one plugin home: the native
 /// location it runs at, its key store and the sign-out count its native app
 /// started with. That baseline is fixed when the app starts, never read again
@@ -1314,6 +1397,81 @@ impl Vault {
         )
     }
 
+    /// What `slot` holds under its current policy, and what a save of it must
+    /// still find. A saved row is authenticated with its key, which is then
+    /// dropped; nothing is created. An owner that has saved before is missing
+    /// a row only while a save could add it; otherwise it's unreadable, so
+    /// Reset is offered. Busy, signing out and the like are errors.
+    pub fn status(
+        &self,
+        viewer: &str,
+        namespace: &str,
+        plugin: &str,
+        slot: &SecretSlot,
+    ) -> Result<(SlotState, Fingerprint)> {
+        let unsaved = (
+            SlotState::Missing,
+            Fingerprint::of(Some(None), namespace, plugin, &slot.id),
+        );
+        let Some(_admitted) = self.admit()? else {
+            return Ok(unsaved);
+        };
+        let Some(_owner) = self.owner(viewer, false, false)? else {
+            return Ok(unsaved);
+        };
+        let owner = match self.root.read_owner(viewer) {
+            Ok(owner) => owner,
+            Err(Error::Invalid(_)) => {
+                return Ok((
+                    SlotState::Unreadable,
+                    Fingerprint::of(None, namespace, plugin, &slot.id),
+                ))
+            }
+            Err(error) => return Err(error),
+        };
+        let seen = Fingerprint::of(Some(owner.as_ref()), namespace, plugin, &slot.id);
+        let entry = owner.as_ref().and_then(|owner| {
+            owner.entries.iter().find(|e| {
+                e.namespace == namespace
+                    && e.plugin == plugin
+                    && e.slot == slot.id
+                    && e.policy_hash == slot.policy_hash()
+            })
+        });
+        let readable = match (&owner, entry) {
+            (Some(owner), Some(entry)) => self.read_key(viewer).and_then(|kek| {
+                owner.verify(&kek, self.scope())?;
+                kek.open(
+                    &owner.entry_aad(entry, self.scope()),
+                    &entry.nonce,
+                    &entry.ciphertext,
+                )
+                .map(|_| SlotState::Saved)
+            }),
+            (owner, _) => self
+                .writable(viewer, owner.as_ref())
+                .map(|()| SlotState::Missing),
+        };
+        match readable {
+            Ok(state) => Ok((state, seen)),
+            Err(Error::Unreadable) => Ok((SlotState::Unreadable, seen)),
+            Err(error) => Err(error),
+        }
+    }
+    /// Whether a save could add a row for this registered owner, as
+    /// [`Self::save_checked`] decides it, without creating anything.
+    fn writable(&self, viewer: &str, owner: Option<&OwnerFile>) -> Result<()> {
+        match owner {
+            Some(owner) => owner.verify(&self.read_key(viewer)?, self.scope()),
+            None => match self.keys.read(&account(&self.root.home, viewer)) {
+                Ok(bytes) => Kek::decode(&bytes).map(drop),
+                Err(StoreError::Absent) if self.root.temps(viewer)?.is_empty() => Ok(()),
+                Err(StoreError::Absent | StoreError::Corrupt) => Err(Error::Unreadable),
+                Err(error) => Err(Error::Store(error)),
+            },
+        }
+    }
+
     /// Save `value` for `slot`, replacing any saved one. The first attempted
     /// save in a home binds it to this native location; only a first save
     /// with no vault or temporaries creates a key, after registering the
@@ -1325,6 +1483,31 @@ impl Vault {
         plugin: &str,
         slot: &SecretSlot,
         value: &[u8],
+    ) -> Result<()> {
+        self.save_checked(
+            viewer,
+            namespace,
+            plugin,
+            slot,
+            value,
+            None,
+            &mut |publish| publish(),
+        )
+    }
+
+    /// [`Self::save`], refusing with Changed unless the slot's row and its
+    /// vault are still as `expected` saw them, and publishing only through
+    /// `gate`, after every key and file step but the rename.
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_checked(
+        &self,
+        viewer: &str,
+        namespace: &str,
+        plugin: &str,
+        slot: &SecretSlot,
+        value: &[u8],
+        expected: Option<&Fingerprint>,
+        gate: Gate<'_>,
     ) -> Result<()> {
         if !valid_value(value) {
             return Err(Error::Value);
@@ -1341,7 +1524,20 @@ impl Vault {
         }
         let _admitted = self.admit_saving()?;
         let (_owner, lock) = self.owner(viewer, true, true)?.expect("created");
-        let (mut owner, kek) = match self.root.read_owner(viewer)? {
+        let owner = match self.root.read_owner(viewer) {
+            Err(Error::Invalid(what)) => Err(what),
+            other => Ok(other?),
+        };
+        let seen = Fingerprint::of(
+            owner.as_ref().ok().map(Option::as_ref),
+            namespace,
+            plugin,
+            &slot.id,
+        );
+        if expected.is_some_and(|expected| !expected.admits(&seen)) {
+            return Err(Error::Changed);
+        }
+        let (mut owner, kek) = match owner.map_err(Error::Invalid)? {
             Some(owner) => {
                 let kek = self.read_key(viewer)?;
                 owner.verify(&kek, self.scope())?;
@@ -1372,7 +1568,7 @@ impl Vault {
         let sealed = kek.seal(&owner.entry_aad(&entry, self.scope()), value)?;
         (entry.nonce, entry.ciphertext) = (sealed.nonce, sealed.ciphertext);
         owner.entries.push(entry);
-        self.root.write_owner(viewer, &owner)
+        self.root.write_owner_gated(viewer, &owner, gate)
     }
 
     /// Admission for a save, binding a home with nothing saved first.
@@ -1416,6 +1612,17 @@ impl Vault {
 
     /// Remove one slot's credential; never reads a key.
     pub fn clear(&self, viewer: &str, namespace: &str, plugin: &str, slot: &str) -> Result<()> {
+        self.clear_checked(viewer, namespace, plugin, slot, &mut |publish| publish())
+    }
+    /// [`Self::clear`], publishing only through `gate`.
+    pub fn clear_checked(
+        &self,
+        viewer: &str,
+        namespace: &str,
+        plugin: &str,
+        slot: &str,
+        gate: Gate<'_>,
+    ) -> Result<()> {
         let Some(_admitted) = self.admit()? else {
             return Ok(());
         };
@@ -1432,18 +1639,28 @@ impl Vault {
         if owner.entries.len() == before {
             return Ok(());
         }
-        self.root.write_owner(viewer, &owner)
+        self.root.write_owner_gated(viewer, &owner, gate)
     }
 
     /// Delete `viewer`'s key, then every credential it saved in this home,
     /// across profiles. No new key is made until the next save. A home with
     /// nothing saved has nothing to reset.
     pub fn reset(&self, viewer: &str) -> Result<()> {
+        self.reset_checked(viewer, &mut || Ok(()))
+    }
+    /// [`Self::reset`], deleting anything only once `proceed`, called with
+    /// every lock held and right before the key is deleted, allows it.
+    pub fn reset_checked(
+        &self,
+        viewer: &str,
+        proceed: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<()> {
         let Some(_admitted) = self.admit()? else {
             return Ok(());
         };
         let _owner = self.owner(viewer, true, true)?;
         let temps = self.root.temps(viewer)?;
+        proceed()?;
         self.root.retire(self.keys.as_ref(), viewer, &temps)
     }
 }
@@ -1691,7 +1908,7 @@ fn read_bounded(file: File, limit: u64) -> std::io::Result<Vec<u8>> {
 /// Replace `dir/name` with `bytes` through a private temporary named with
 /// `prefix`. A failure before the rename keeps the old file; after it, the
 /// outcome is uncertain.
-fn publish(dir: &Path, name: &str, prefix: &str, bytes: &[u8]) -> Result<()> {
+fn publish(dir: &Path, name: &str, prefix: &str, bytes: &[u8], gate: Gate<'_>) -> Result<()> {
     let mut temp = tempfile::Builder::new()
         .prefix(prefix)
         .suffix(".tmp")
@@ -1702,7 +1919,17 @@ fn publish(dir: &Path, name: &str, prefix: &str, bytes: &[u8]) -> Result<()> {
         .map_err(io)?;
     #[cfg(test)]
     tests::fault(tests::Point::BeforeRename)?;
-    temp.persist(dir.join(name)).map_err(|e| io(e.error))?;
+    let mut temp = Some(temp);
+    gate(&mut || {
+        let temp = temp.take().ok_or(Error::Closed)?;
+        temp.persist(dir.join(name))
+            .map(drop)
+            .map_err(|e| io(e.error))
+    })?;
+    if temp.is_some() {
+        // The gate allowed the write without running it.
+        return Err(Error::Closed);
+    }
     #[cfg(test)]
     tests::fault(tests::Point::AfterRename).map_err(|_| Error::Uncertain)?;
     sync_dir(dir).map_err(|_| Error::Uncertain)

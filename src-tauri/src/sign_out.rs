@@ -302,6 +302,15 @@ impl Instance {
             Removal::Unfinished => Some(UNFINISHED),
         }
     }
+    /// The plugin home, native location and finished count this launch's
+    /// saved credentials stay fixed to, `None` where they couldn't be read,
+    /// or a sign-out this launch finished or tried may have left some behind.
+    pub(crate) fn credentials(&self) -> Option<(secret_vault::Root, secret_vault::Custodian, u64)> {
+        if self.left != Removal::Done {
+            return None;
+        }
+        Some((self.home.clone()?, self.custodian.clone(), self.custody?))
+    }
     /// Admit this instance's one sign-out, holding the locks it needs alone.
     fn begin(&self, choices: Choices) -> Result<(), Failure> {
         if self.started.swap(true, Ordering::SeqCst) {
@@ -366,7 +375,7 @@ impl Instance {
             }
             (Err(error), _) => lost(error),
             (_, Err(error)) => {
-                eprintln!("buzz: plugin credential lock: {error}");
+                eprintln!("buzz: plugin credential lock: {error:?}");
                 fenced()
             }
             _ => fenced(),
@@ -563,7 +572,7 @@ pub(crate) fn boot(
         elsewhere: custodian
             .pending()
             .map_err(|error| {
-                eprintln!("buzz: sign-out record: {error}");
+                eprintln!("buzz: sign-out record: {error:?}");
                 FAILED.to_owned()
             })?
             .is_some(),
@@ -597,7 +606,7 @@ fn open_lock(path: &Path) -> Result<File, String> {
         })
 }
 fn unchecked(error: secret_vault::Error) -> String {
-    eprintln!("buzz: can't check for a pending sign-out: {error}");
+    eprintln!("buzz: can't check for a pending sign-out: {error:?}");
     UNCHECKED.to_owned()
 }
 fn failed(error: std::io::Error) -> String {
@@ -836,7 +845,7 @@ fn complete(
 ) -> Result<(), String> {
     let mut optional = |result: Result<(), secret_vault::Error>| {
         if let Err(error) = result {
-            eprintln!("buzz: saved plugin credentials may remain: {error}");
+            eprintln!("buzz: saved plugin credentials may remain: {error:?}");
             *removal = (*removal).max(Removal::Incomplete);
         }
     };
@@ -1267,7 +1276,7 @@ where
     let custodian = match paths.custodian() {
         Ok(custodian) => custodian,
         Err(error) => {
-            eprintln!("buzz: sign out refused: {error}");
+            eprintln!("buzz: sign out refused: {error:?}");
             return Err(refuse(NOT_PREPARED));
         }
     };
@@ -1276,7 +1285,7 @@ where
         Ok(None) => {}
         Ok(Some(_)) => return Err(refuse(PENDING_ELSEWHERE)),
         Err(error) => {
-            eprintln!("buzz: sign out refused: {error}");
+            eprintln!("buzz: sign out refused: {error:?}");
             return Err(refuse(NOT_PREPARED));
         }
     }
@@ -1307,12 +1316,12 @@ where
             Ok(None) => None,
             Ok(Some(_)) => Some(home.home().to_owned()),
             Err(error) => {
-                eprintln!("buzz: saved plugin credentials may remain: {error}");
+                eprintln!("buzz: saved plugin credentials may remain: {error:?}");
                 Some(home.home().to_owned())
             }
         },
         Err(error) => {
-            eprintln!("buzz: saved plugin credentials may remain: {error}");
+            eprintln!("buzz: saved plugin credentials may remain: {error:?}");
             None
         }
     };
@@ -1343,7 +1352,7 @@ where
         // Another copy committed first, after the check above.
         Ok(false) => return Err(refuse(PENDING_ELSEWHERE)),
         Err(error) => {
-            eprintln!("buzz: could not record sign-out: {error}");
+            eprintln!("buzz: could not record sign-out: {error:?}");
             // Withdrawn only once the intent is known absent. Otherwise it may be
             // recorded, so signing closes while `_fence` still holds identity off.
             return match custodian.pending() {
@@ -1548,6 +1557,12 @@ pub(crate) async fn sign_out<R: tauri::Runtime>(
         identity
             .prepare_sign_out()
             .map(|fence| (fence.owner().clone(), fence))
+    };
+    // Credential forms and new credential work stop before sign-out takes the
+    // fence; work already running keeps its share, so the fence refuses.
+    let _paused = match app.try_state::<crate::host_secrets::HostSecrets>() {
+        Some(secrets) => Some(secrets.pause().await),
+        None => None,
     };
     attempt(
         &instance,

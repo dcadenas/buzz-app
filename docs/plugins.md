@@ -78,8 +78,36 @@ publishers. Manage the file with `buzzodz plugin trust`.
 
 ### Saved credentials
 
-A plugin can declare credential slots in `host.secrets`; entering a value isn't
-available yet. Saved values live outside every app data folder, profile and
+A plugin can declare credential slots in `host.secrets`. Each enabled plugin's
+details in Settings list them with **Set**, **Replace** and **Clear**. Buzz stores
+the values but doesn't add them to requests yet, so "Saved" means stored under the
+slot's current policy, not that the credential works.
+
+The value is typed into a separate private window that Buzz opens itself. It
+loads only its own built page, with no plugins, app code or network access, and
+only that window can save. The main window never sees the value. Cancel, closing
+the window, or a plugin change before the new value is written leaves the old
+value as it was; once it's written, it stays. Each Save checks the plugin again,
+so changes to other plugins or credentials don't block an open form. If this
+plugin is off or no longer what the form shows, or its saved value changed since
+the form opened, Save refuses; open the form again. If Buzz can't confirm a save
+or Reset finished, it says so; check the status rather than trying again.
+
+- The window opens only in a packaged build, debug or release, never from the
+  development server, and not while automation is attached. On Windows it
+  opens only where WebView2 confirms an InPrivate profile.
+- An unreadable credential can't be replaced. **Reset saved credentials**
+  deletes the signed-in identity's saved plugin credentials across its profiles
+  in this plugin home and build. Other identities keep theirs.
+- Plugins are trusted code in the main window. The plugin API limits each one
+  to its own declared slots, but a plugin that calls Buzz's native commands
+  directly can check, open a form for, clear or reset any plugin's credentials.
+  It still can't read or save a value: only the form's own window submits one.
+- Buzz asks the OS to keep the form out of screen captures and, on Windows, turns
+  off WebView2's general autofill. Neither is guaranteed, and password managers
+  may still offer to fill the field.
+
+Saved values live outside every app data folder, profile and
 plugin home, under the OS account's home in
 `.buzz-plugin-vaults/<build>/<home ID>/`, one folder per plugin home. Copies of
 Buzz using the same plugin home share its saved credentials; a copy using

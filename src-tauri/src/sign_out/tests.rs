@@ -2583,6 +2583,8 @@ fn credentials_that_cant_be_removed_are_left_and_the_sign_out_still_finishes() {
     let instance = boot(&paths, no_agents, |_| Ok(())).unwrap();
     keys.refuse_delete.store(false, Ordering::SeqCst);
     assert_eq!(instance.warning(), Some(LEFT));
+    // That launch uses no saved credentials.
+    assert!(instance.credentials().is_none());
     assert!(keys.has(OWNER_A));
     assert_eq!(intent(&paths), None);
     assert!(!paths.marker.exists());
@@ -2591,6 +2593,7 @@ fn credentials_that_cant_be_removed_are_left_and_the_sign_out_still_finishes() {
     // Never retried, and only that launch says so.
     let instance = boot(&paths, no_agents, |_| panic!("signed out once")).unwrap();
     assert_eq!(instance.warning(), None);
+    assert!(instance.credentials().is_some());
     assert!(keys.has(OWNER_A));
     drop(instance);
     // Custody can't advance once the credentials went: the same.
@@ -2614,6 +2617,8 @@ fn credentials_in_use_are_never_removed_under_their_lock() {
     let instance = boot(&paths, no_agents, |_| Ok(())).unwrap();
     drop(managing);
     assert_eq!(instance.warning(), Some(LEFT));
+    // Still none once the lock is free: this launch doesn't look again.
+    assert!(instance.credentials().is_none());
     assert_eq!(intent(&paths), None);
     assert!(keys.has(OWNER_A));
     assert_eq!(vault_files(&paths), before);
@@ -2807,6 +2812,7 @@ fn a_sign_out_from_another_data_folder_that_cant_finish_still_says_what_may_rema
     let instance = boot(&paths, no_agents, |_| Err("denied".into())).unwrap();
     keys.refuse_delete.store(false, Ordering::SeqCst);
     assert_eq!(instance.warning(), Some(UNFINISHED));
+    assert!(instance.credentials().is_none());
     assert!(intent(&elsewhere).is_some() && elsewhere.marker.exists());
     assert!(keys.has(OWNER_A));
     assert_eq!(home(&paths).custody().unwrap(), 0);
