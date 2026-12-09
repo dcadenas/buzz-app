@@ -6672,6 +6672,51 @@ it("the kept community is removed once setup makes a key, and a launch with an i
   expect(links.requests.snapshot()).toBeUndefined();
 });
 
+it("an invite link that launches Buzz takes the place of the community kept for it, code included", async () => {
+  const relay = landingRelay(design);
+  relay.info.resolve();
+  localStorage.setItem(
+    HELD_KEY,
+    JSON.stringify({ community: design, at: Date.now() - 60_000 }),
+  );
+  const { links } = firstRunWithLinks({ launch: [osInvite(design)] });
+  await invitedHeading("design");
+  expect(
+    screen.queryByRole("heading", { name: "Join this community" }),
+  ).toBeNull();
+  expect(links.offers).toContainEqual([inviteCode, true]);
+});
+
+it("an invite link that launches Buzz takes the place of another kept community", async () => {
+  const relay = landingRelay(design);
+  relay.info.resolve();
+  const other = "https://other.communities.buzz.xyz";
+  localStorage.setItem(
+    HELD_KEY,
+    JSON.stringify({ community: other, at: Date.now() - 60_000 }),
+  );
+  firstRunWithLinks({ launch: [osInvite(design)] });
+  await invitedHeading("design");
+  expect(keptCommunity()).toMatchObject({ community: design });
+  expect(relay.relayCalls).toEqual(relay.lookup);
+});
+
+it("an invite link that arrives on a kept community's page takes its place, code included", async () => {
+  const relay = landingRelay(design);
+  relay.info.resolve();
+  localStorage.setItem(
+    HELD_KEY,
+    JSON.stringify({ community: design, at: Date.now() - 60_000 }),
+  );
+  const { links } = firstRunWithLinks();
+  expect(
+    await screen.findByRole("heading", { name: "Join this community" }),
+  ).toBeVisible();
+  links.arrive(osInvite(design));
+  await invitedHeading("design");
+  expect(links.offers).toContainEqual([inviteCode, true]);
+});
+
 it("an invite opened while old Buzz's identity is being saved is left for the join dialog that identity opens", async () => {
   const imported = deferred<string>();
   vi.mocked(invoke).mockImplementation((command) => {
@@ -12061,50 +12106,4 @@ it("Mac recovery from an account's key screen rejects a different key, then impo
   expect(identity.snapshot()).toEqual({ status: "ready", viewer });
   expect(backUp).toHaveBeenCalledWith(viewer);
   identity.dispose();
-});
-
-// ---- McKeon probe tests (review of #4726), appended to identity.test.tsx ----
-it("probe: a link that launches Buzz over its own kept community takes its place, code included", async () => {
-  const relay = landingRelay(design);
-  relay.info.resolve();
-  localStorage.setItem(
-    HELD_KEY,
-    JSON.stringify({ community: design, at: Date.now() - 60_000 }),
-  );
-  const { links } = firstRunWithLinks({ launch: [osInvite(design)] });
-  await invitedHeading("design");
-  expect(
-    screen.queryByRole("heading", { name: "Join this community" }),
-  ).toBeNull();
-  expect(links.offers).toContainEqual([inviteCode, true]);
-});
-
-it("probe: a link that launches Buzz over another kept community takes its place", async () => {
-  const relay = landingRelay(design);
-  relay.info.resolve();
-  const other = "https://other.communities.buzz.xyz";
-  localStorage.setItem(
-    HELD_KEY,
-    JSON.stringify({ community: other, at: Date.now() - 60_000 }),
-  );
-  firstRunWithLinks({ launch: [osInvite(design)] });
-  await invitedHeading("design");
-  expect(keptCommunity()).toMatchObject({ community: design });
-  expect(relay.relayCalls).toEqual(relay.lookup);
-});
-
-it("probe: a link that arrives on a kept community's page takes its place, code included", async () => {
-  const relay = landingRelay(design);
-  relay.info.resolve();
-  localStorage.setItem(
-    HELD_KEY,
-    JSON.stringify({ community: design, at: Date.now() - 60_000 }),
-  );
-  const { links } = firstRunWithLinks();
-  expect(
-    await screen.findByRole("heading", { name: "Join this community" }),
-  ).toBeVisible();
-  links.arrive(osInvite(design));
-  await invitedHeading("design");
-  expect(links.offers).toContainEqual([inviteCode, true]);
 });
