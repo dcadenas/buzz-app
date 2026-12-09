@@ -215,6 +215,8 @@ export function SidebarCardResize({
   // re-measures the empty rows.
   const [heldHeight, setHeldHeight] = useState(0);
   const [expandedForResize, setExpandedForResize] = useState(false);
+  const gripHovered = useRef(false);
+  const gripFocused = useRef(false);
   const isAway = useRef(away);
   isAway.current = away;
   const windowLimit =
@@ -518,10 +520,22 @@ export function SidebarCardResize({
             aria-keyshortcuts="Enter"
             tabIndex={0}
             onPointerEnter={() => {
+              gripHovered.current = true;
               if (windowLimit !== undefined) setExpandedForResize(true);
             }}
+            onPointerLeave={() => {
+              gripHovered.current = false;
+              if (!stop.current && !gripFocused.current)
+                setExpandedForResize(false);
+            }}
             onFocus={() => {
+              gripFocused.current = true;
               if (windowLimit !== undefined) setExpandedForResize(true);
+            }}
+            onBlur={() => {
+              gripFocused.current = false;
+              if (!stop.current && !gripHovered.current)
+                setExpandedForResize(false);
             }}
             onDoubleClick={toggle}
             onKeyDown={(event) => {
@@ -682,6 +696,8 @@ export function SidebarCardResize({
                 document.body.style.removeProperty("user-select");
                 surface.style.removeProperty("pointer-events");
                 grip.style.removeProperty("pointer-events");
+                if (!gripHovered.current && !gripFocused.current)
+                  setExpandedForResize(false);
               };
               window.addEventListener("pointermove", move);
               window.addEventListener("pointerup", finish);

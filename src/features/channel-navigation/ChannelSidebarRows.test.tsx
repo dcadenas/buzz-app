@@ -298,3 +298,44 @@ it("completes exit removal when a row is removed during a distant-reorder hide f
     ["a", "b", "c", "d", "e"],
   );
 });
+
+it("commits immediately when a reorder crosses the stub/full window boundary", () => {
+  vi.useFakeTimers();
+  const makeWindowed = (ids: string[]) => (
+    <ChannelSidebarRows open>
+      {ids.map((id, index) =>
+        index < 2 ? (
+          <div key={id} data-channel-sidebar-row="">
+            <button type="button">{id}</button>
+          </div>
+        ) : (
+          <div
+            key={id}
+            data-card-row=""
+            data-card-stub=""
+            style={{ display: "none" }}
+          >
+            <button type="button" tabIndex={-1}>
+              {id}
+            </button>
+          </div>
+        ),
+      )}
+    </ChannelSidebarRows>
+  );
+  const view = render(makeWindowed(["a", "b", "c", "d", "e", "f"]));
+  // Reverse order: previous full rows a,b become stubs and f,e become full.
+  view.rerender(makeWindowed(["f", "e", "d", "c", "b", "a"]));
+  const visibleRows = [
+    ...view.container.querySelectorAll<HTMLElement>(
+      "[data-channel-sidebar-row]",
+    ),
+  ].map((node) => node.textContent);
+  expect(visibleRows).toEqual(["f", "e"]);
+  const firstTwo = [
+    ...view.container.querySelectorAll<HTMLElement>("[data-card-row]"),
+  ].slice(0, 2);
+  expect(firstTwo.every((node) => !node.hasAttribute("data-card-stub"))).toBe(
+    true,
+  );
+});

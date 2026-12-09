@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import styles from "./SidebarFrame.module.css";
 
 function motionToken(element: Element, name: string, fallback: string) {
@@ -76,26 +82,31 @@ export function useSidebarPageTransition(
   viewport: RefObject<HTMLElement | null>,
 ) {
   const frameRef = useRef<number>(0);
-
-  useLayoutEffect(
-    () => () => {
-      if (frameRef.current) cancelAnimationFrame(frameRef.current);
+  const animRef = useRef<Animation | null>(null);
+  const cancel = useCallback(() => {
+    if (frameRef.current) {
+      cancelAnimationFrame(frameRef.current);
       frameRef.current = 0;
-    },
-    [],
-  );
+    }
+    animRef.current?.cancel();
+    animRef.current = null;
+  }, []);
+
+  useLayoutEffect(() => cancel, [cancel]);
 
   return (direction: "forward" | "back", update: () => void) => {
+    cancel();
     const node = viewport.current;
-    const animate =
+    const shouldAnimate = () =>
       !!node?.getClientRects().length &&
       !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches &&
       !document.documentElement.hasAttribute("data-keyboard-navigation");
+    const animate = shouldAnimate();
     update();
     if (!animate || !node) return;
-    if (frameRef.current) cancelAnimationFrame(frameRef.current);
     frameRef.current = requestAnimationFrame(() => {
       frameRef.current = 0;
+      if (!shouldAnimate()) return;
       const target =
         direction === "forward"
           ? node.querySelector<HTMLElement>("[data-sidebar-page]")
@@ -113,7 +124,7 @@ export function useSidebarPageTransition(
         "--easing-settle",
         "cubic-bezier(0.2, 0, 0, 1)",
       );
-      target.animate(
+      const animation = target.animate(
         [
           { transform: `translate3d(${fromX}, 0, 0)`, opacity: 0.72 },
           { transform: "translate3d(0, 0, 0)", opacity: 1 },
@@ -123,6 +134,11 @@ export function useSidebarPageTransition(
           easing,
         },
       );
+      animRef.current = animation;
+      const clear = () => {
+        if (animRef.current === animation) animRef.current = null;
+      };
+      void animation.finished.then(clear, clear);
     });
   };
 }

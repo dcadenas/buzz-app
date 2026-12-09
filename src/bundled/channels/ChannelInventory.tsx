@@ -26,6 +26,8 @@ import {
   type SoloDraft,
 } from "../../features/channel-navigation/routes";
 import {
+  isValidElement,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -296,21 +298,70 @@ function useReleaseOnLeave(channelId: string | undefined, release: () => void) {
   }, [channelId]);
 }
 
-function StubRow({
+const STUB_RENDER_SENTINEL = <span />;
+type SectionChannel = Parameters<typeof sidebarRow>[0];
+
+function isStubHiddenByContributions(
+  rowContributions: readonly RegisteredSidebarRows[],
+  channel: SectionChannel,
+  sectionKey: string,
+  session: RelaySession,
+  selected: boolean,
+): boolean {
+  let result: ReactElement | null = STUB_RENDER_SENTINEL;
+  const data = sidebarRow(
+    channel,
+    pluginRowSectionKey(channel, sectionKey),
+    session.unread.snapshot({ kind: "channel", channelId: channel.id }),
+    selected,
+  );
+  try {
+    for (const entry of rowContributions) {
+      if (!entry.render) continue;
+      result = entry.render(data, result);
+      if (result !== null && !isValidElement(result)) return false;
+    }
+  } catch {
+    return false;
+  }
+  return result === null;
+}
+
+const StubRow = memo(function StubRow({
   ref,
   session,
-  channelId,
-  dm,
+  channel,
+  sectionKey,
+  rowContributions,
+  onHiddenChange,
   onSelect,
 }: {
   ref?: Ref<HTMLDivElement>;
   "data-card-stub": "";
   session: RelaySession;
-  channelId: string;
-  dm: boolean;
-  onSelect: () => void;
+  channel: SectionChannel;
+  sectionKey: string;
+  rowContributions: readonly RegisteredSidebarRows[];
+  onHiddenChange: (id: string, hidden: boolean) => () => void;
+  onSelect: (id: string) => void;
 }) {
-  const { ordinary } = useUnreadState(session, channelId, dm);
+  const dm = channel.channelType === "dm";
+  const { ordinary } = useUnreadState(session, channel.id, dm);
+  const hasRenderers = rowContributions.some((entry) => !!entry.render);
+  const hidden = hasRenderers
+    ? isStubHiddenByContributions(
+        rowContributions,
+        channel,
+        sectionKey,
+        session,
+        false,
+      )
+    : false;
+  useLayoutEffect(() => {
+    if (!hasRenderers) return;
+    return onHiddenChange(channel.id, hidden);
+  }, [hasRenderers, onHiddenChange, channel.id, hidden]);
+  if (hidden) return null;
   return (
     <div
       ref={ref}
@@ -324,32 +375,36 @@ function StubRow({
     >
       <button
         type="button"
-        data-channel-id={channelId}
+        data-channel-id={channel.id}
         tabIndex={-1}
-        onClick={onSelect}
+        onClick={() => onSelect(channel.id)}
       />
     </div>
   );
-}
+});
 
-function WindowedSectionRows<
-  T extends { id: string; channelType?: string | undefined },
->({
+function WindowedSectionRows<T extends SectionChannel>({
   session,
+  sectionKey,
   rows,
   drafts,
   open,
   keepIds,
   needsYouIds,
+  rowContributions,
+  onHiddenChange,
   onSelect,
   renderRow,
 }: {
   session: RelaySession;
+  sectionKey: string;
   rows: readonly T[];
   drafts: readonly ReactElement[];
   open: boolean;
   keepIds: ReadonlySet<string>;
   needsYouIds: ReadonlySet<string>;
+  rowContributions: readonly RegisteredSidebarRows[];
+  onHiddenChange: (id: string, hidden: boolean) => () => void;
   onSelect: (id: string) => void;
   renderRow: (row: T) => ReactElement;
 }) {
@@ -378,9 +433,11 @@ function WindowedSectionRows<
           key={row.id}
           data-card-stub=""
           session={session}
-          channelId={row.id}
-          dm={row.channelType === "dm"}
-          onSelect={() => onSelect(row.id)}
+          channel={row}
+          sectionKey={sectionKey}
+          rowContributions={rowContributions}
+          onHiddenChange={onHiddenChange}
+          onSelect={onSelect}
         />,
       );
     }
@@ -2814,6 +2871,7 @@ export function ChannelInventory({
                         >
                           <WindowedSectionRows
                             session={queries}
+                            sectionKey={section.key}
                             rows={section.rows}
                             drafts={
                               composedChatSections.has(section.key)
@@ -2836,6 +2894,8 @@ export function ChannelInventory({
                               )
                             }
                             needsYouIds={waitingChannels}
+                            rowContributions={rowContributions}
+                            onHiddenChange={setRowHidden}
                             onSelect={select}
                             renderRow={(channel) => {
                               if (channel.id === renamingChat)

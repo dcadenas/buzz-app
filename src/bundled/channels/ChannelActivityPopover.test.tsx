@@ -977,6 +977,19 @@ test("shared ChannelActivityPopoverHost works under StrictMode, closes hover pre
     ).not.toBeInTheDocument(),
   );
 
+  // Moving focus from an open popup to another active trigger dismisses it.
+  studio.focus();
+  await user.keyboard("{Enter}");
+  await screen.findByRole("dialog", { name: "Activity in Studio" });
+  act(() => {
+    beta.focus();
+  });
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "Activity in Studio" }),
+    ).not.toBeInTheDocument(),
+  );
+
   // Clearing activity closes an open popup.
   await user.hover(studio);
   const closingDialog = await screen.findByRole("dialog", {

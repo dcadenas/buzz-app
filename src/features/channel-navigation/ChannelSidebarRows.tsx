@@ -182,14 +182,23 @@ export const ChannelSidebarRows = memo(function ChannelSidebarRows({
   }, []);
   const ids: string[] = JSON.parse(order);
   const byId = new Map(children.map((child) => [String(child.key), child]));
-  const stubKeys = useRef<Set<string>>(new Set());
-  stubKeys.current = new Set(
+  const currentStubKeys = new Set(
     children
       .filter((child) => "data-card-stub" in (child.props as Props))
       .map((child) => String(child.key)),
   );
+  const stubKeys = useRef<Set<string>>(currentStubKeys);
+  const displayedStubKeys = useRef<Set<string>>(currentStubKeys);
+  stubKeys.current = currentStubKeys;
+  const stubBoundaryChanged =
+    order !== desired &&
+    ids.some(
+      (id) => displayedStubKeys.current.has(id) !== currentStubKeys.has(id),
+    );
   const sameMembers =
-    ids.length === children.length && ids.every((id) => byId.has(id));
+    ids.length === children.length &&
+    ids.every((id) => byId.has(id)) &&
+    !stubBoundaryChanged;
   useLayoutEffect(() => {
     if (
       !animated ||
@@ -201,6 +210,7 @@ export const ChannelSidebarRows = memo(function ChannelSidebarRows({
       target.current = desired;
       pending.current.clear();
       batchStart.current = null;
+      displayedStubKeys.current = stubKeys.current;
       if (order !== desired) updateOrder(desired);
       setFading((previous) => (previous.size ? new Set() : previous));
       return;
