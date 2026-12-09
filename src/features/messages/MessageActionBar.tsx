@@ -1,3 +1,4 @@
+import { writeLinkDrag } from "../navigation/link-drag";
 import { useConversationPresentation } from "../conversation/ConversationPresentation";
 import {
   cloneElement,
@@ -674,6 +675,10 @@ function MessageActionBarControls({
               // the page and close the bar before its check shows.
               focusableWhenDisabled={!!link}
               icon={toolbarLink.copied ? <CheckIcon /> : <LinkIcon />}
+              draggable={!!link}
+              onDragStart={(event) => {
+                if (link) writeLinkDrag(event.dataTransfer, link);
+              }}
               onClick={() => {
                 if (link) void copy(() => link);
               }}

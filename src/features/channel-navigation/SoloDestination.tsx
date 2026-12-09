@@ -306,6 +306,8 @@ function ConversationLink(props: SoloConversationLinkProps) {
   if (!state) return null;
   return (
     <NavigationItem
+      data-buzz-link={`buzz://channel/${encodeURIComponent(state.channel.id)}`}
+      data-buzz-link-label={state.channel.name}
       {...(primary ? { "data-solo-destination-id": state.channel.id } : {})}
       aria-label={props["aria-label"]}
       aria-describedby={props["aria-describedby"]}
@@ -482,6 +484,8 @@ export function RecoveryDestination({ channelId }: { channelId: string }) {
   return (
     <div data-solo-destination-root={channelId} {...focusProps}>
       <NavigationItem
+        data-buzz-link={`buzz://channel/${encodeURIComponent(channelId)}`}
+        data-buzz-link-label={channel.name}
         data-solo-destination-id={channelId}
         label={channel.name}
         selected={context.current === channelId}

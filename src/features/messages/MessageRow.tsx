@@ -1,4 +1,5 @@
 import { ForwardedMessage } from "./ForwardedMessage";
+import { AskSourceMenuItems } from "../solo/AskSourceMenuItems";
 import { requestWork, isSettledWork } from "../agents/request-work";
 import {
   ActivityDisclosure,
@@ -1262,6 +1263,13 @@ function MessageRowContent({
             {managementItems("more")}
             {overflowItems}
             {activityItem}
+            {session && !renderMessage && !row.membership && !row.huddle && (
+              <AskSourceMenuItems
+                session={session}
+                message={row}
+                onOpenLink={openLink}
+              />
+            )}
             {actionItems("more", !!target)}
           </>
         ),

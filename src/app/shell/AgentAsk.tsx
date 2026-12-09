@@ -27,12 +27,14 @@ import {
   matchesConversation,
 } from "../../features/channel-navigation/routes";
 import type { ConversationExtensions } from "../../features/conversation/contracts";
+import { useAskAgentDrag } from "../../features/solo/useAskAgentDrag";
 import {
   AskConversation,
   askConversationSpring,
 } from "../../features/messages/AskConversation";
 import { buzzLinkTarget } from "../../features/navigation/buzz-links";
 import type { ChannelSummary } from "../../features/relay/contracts";
+import type { MessageComposerProps } from "../../features/messages/MessageComposer";
 import type { Navigation } from "../../features/navigation/controller";
 import {
   useChannelList,
@@ -84,6 +86,7 @@ export function AgentAsk({
   extensions?: ConversationExtensions | undefined;
 }) {
   const { scope } = session;
+  const notify = useToastNotification();
   const handoff = useChannelNavigation();
   const choices = useAgentChoices(session, true, true);
   const agents = choices.selectable.filter(canMessageAgent);
@@ -110,6 +113,10 @@ export function AgentAsk({
   const agentOptionsId = useId();
   const agentPicker = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
+  const [droppedLink, setDroppedLink] = useState<
+    | (NonNullable<MessageComposerProps["droppedLink"]> & { agent: string })
+    | undefined
+  >();
   const trigger = useRef<HTMLButtonElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const [contentNode, setContentNode] = useState<HTMLDivElement | null>(null);
@@ -179,242 +186,304 @@ export function AgentAsk({
       }),
     [session, scope, choices.selectable],
   );
+  const drag = useAskAgentDrag({
+    session,
+    navigation,
+    enabled: !!active && !busy && !open,
+    agent: active?.pubkey,
+    artwork: active && (
+      <AskAvatar session={session} agent={active} size="default" />
+    ),
+    onDrop: ({ uri: url, label }) => {
+      if (!active) return;
+      const request = {
+        url,
+        ...(label !== undefined ? { label } : {}),
+        agent: active.pubkey,
+        onHandled: () =>
+          setDroppedLink((current) =>
+            current === request ? undefined : current,
+          ),
+      };
+      setDroppedLink(request);
+      setConversation(undefined);
+      openingChat.current = false;
+      setOpen(true);
+    },
+  });
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) openingChat.current = false;
-        else {
-          setEditingAgents(false);
-          setChoosingAgent(false);
-          setConversation(undefined);
-        }
-        setOpen(next);
-      }}
-      preventClose={busy}
-      onEscape={() => {
-        if (editingAgents) {
-          setEditingAgents(false);
-          return true;
-        }
-        if (conversation) {
-          setConversation(undefined);
-          return true;
-        }
-        if (!choosingAgent || busy) return false;
-        setChoosingAgent(false);
-        agentPicker.current?.focus();
-        return true;
-      }}
-      title="Ask an agent"
-      presentation="search"
-      footerGap={conversation ? "default" : "none"}
-      placement="topbar"
-      modal={!!conversation}
-      trigger={
-        <IconButton
-          ref={trigger}
-          data-agent-ask={scope}
-          size="sm"
-          shape="round"
-          variant="glass"
-          aria-label="Ask an agent"
-          icon={
-            active ? (
-              <span className={open ? "opacity-60" : undefined}>
-                <AskAvatar session={session} agent={active} size="small" />
-              </span>
-            ) : (
-              <SparklesIcon size={16} aria-hidden="true" />
-            )
+    <>
+      {drag.overlay}
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (next) openingChat.current = false;
+          else {
+            setEditingAgents(false);
+            setChoosingAgent(false);
+            setConversation(undefined);
           }
-        />
-      }
-      bodyLayout="flex"
-      initialFocus={() =>
-        content.current?.querySelector<HTMLElement>('[role="textbox"]') ??
-        content.current
-      }
-      finalFocus={() => (openingChat.current ? false : trigger.current)}
-    >
-      {open && (
-        <motion.div
-          initial={false}
-          animate={{
-            height: panelHeight ?? "auto",
-          }}
-          transition={reduceMotion ? { duration: 0 } : askConversationSpring}
-        >
-          {/* biome-ignore lint/a11y/noStaticElementInteractions: Delegate arrow-key navigation. */}
-          <div
-            ref={attachContent}
-            tabIndex={-1}
-            className="flex max-h-[var(--ask-max-height)] [--ask-max-height:min(var(--ask-height),calc(var(--dialog-available-height)-2*var(--dialog-padding)-2px))] [--ask-height:min(24rem,60dvh)] data-[expanded]:[--ask-height:min(40rem,85dvh)] min-h-0 flex-col gap-2"
-            data-expanded={!!conversation || choosingAgent || undefined}
-            onKeyDown={(event) => {
-              if (
-                busy ||
-                editingAgents ||
-                event.defaultPrevented ||
-                event.nativeEvent.isComposing ||
-                event.nativeEvent.keyCode === 229 ||
-                event.altKey ||
-                event.ctrlKey ||
-                event.metaKey ||
-                event.shiftKey ||
-                (event.key !== "ArrowDown" && event.key !== "ArrowUp")
+          setOpen(next);
+        }}
+        preventClose={busy}
+        onEscape={() => {
+          if (editingAgents) {
+            setEditingAgents(false);
+            return true;
+          }
+          if (conversation) {
+            setConversation(undefined);
+            return true;
+          }
+          if (!choosingAgent || busy) return false;
+          setChoosingAgent(false);
+          agentPicker.current?.focus();
+          return true;
+        }}
+        title="Ask an agent"
+        presentation="search"
+        footerGap={conversation ? "default" : "none"}
+        placement="topbar"
+        modal={!!conversation}
+        trigger={
+          <IconButton
+            ref={trigger}
+            data-agent-ask={scope}
+            size="sm"
+            shape="round"
+            variant="glass"
+            aria-label="Ask an agent"
+            icon={
+              active ? (
+                <span className={open ? "opacity-60" : undefined}>
+                  <AskAvatar session={session} agent={active} size="small" />
+                </span>
+              ) : (
+                <SparklesIcon size={16} aria-hidden="true" />
               )
-                return;
-              const prompt =
-                event.currentTarget.querySelector<HTMLElement>(
-                  '[role="textbox"]',
-                );
-              const rows = Array.from(
-                event.currentTarget.querySelectorAll<HTMLButtonElement>(
-                  "section:not([inert]) button[data-ask-option]:enabled",
-                ),
-              );
-              const index =
-                event.target instanceof HTMLButtonElement
-                  ? rows.indexOf(event.target)
-                  : -1;
-              const down = event.key === "ArrowDown";
-              const next =
-                down &&
-                (event.target === prompt ||
-                  (choosingAgent && event.target === agentPicker.current))
-                  ? rows[0]
-                  : index < 0
-                    ? undefined
-                    : down
-                      ? rows[index + 1]
-                      : index === 0
-                        ? prompt
-                        : rows[index - 1];
-              if (!next) return;
-              event.preventDefault();
-              next.focus();
+            }
+            data-ask-draggable={active ? "" : undefined}
+            style={
+              active
+                ? { touchAction: "none", userSelect: "none", cursor: "grab" }
+                : undefined
+            }
+            title={
+              active
+                ? `Ask ${name} · drag onto an item to ask about it`
+                : undefined
+            }
+            onPointerDown={drag.begin}
+            onClickCapture={drag.suppressClick}
+            onDragStart={(event) => event.preventDefault()}
+            onDragOver={drag.onDragOver}
+            onDrop={drag.onDrop}
+          />
+        }
+        bodyLayout="flex"
+        initialFocus={() =>
+          content.current?.querySelector<HTMLElement>('[role="textbox"]') ??
+          content.current
+        }
+        finalFocus={() => (openingChat.current ? false : trigger.current)}
+      >
+        {open && (
+          <motion.div
+            initial={false}
+            animate={{
+              height: panelHeight ?? "auto",
             }}
+            transition={reduceMotion ? { duration: 0 } : askConversationSpring}
           >
-            <motion.div
-              key={conversation?.channel.id ?? "recent"}
-              className="flex min-h-0 flex-col"
-              initial={reduceMotion ? false : { opacity: 0.75 }}
-              animate={{ opacity: 1 }}
-              transition={{
-                duration: reduceMotion ? 0 : 0.18,
-                ease: "easeOut",
+            {/* biome-ignore lint/a11y/noStaticElementInteractions: Delegate arrow-key navigation. */}
+            <div
+              ref={attachContent}
+              tabIndex={-1}
+              className="flex max-h-[var(--ask-max-height)] [--ask-max-height:min(var(--ask-height),calc(var(--dialog-available-height)-2*var(--dialog-padding)-2px))] [--ask-height:min(24rem,60dvh)] data-[expanded]:[--ask-height:min(40rem,85dvh)] min-h-0 flex-col gap-2"
+              data-expanded={!!conversation || choosingAgent || undefined}
+              onKeyDown={(event) => {
+                if (
+                  busy ||
+                  editingAgents ||
+                  event.defaultPrevented ||
+                  event.nativeEvent.isComposing ||
+                  event.nativeEvent.keyCode === 229 ||
+                  event.altKey ||
+                  event.ctrlKey ||
+                  event.metaKey ||
+                  event.shiftKey ||
+                  (event.key !== "ArrowDown" && event.key !== "ArrowUp")
+                )
+                  return;
+                const prompt =
+                  event.currentTarget.querySelector<HTMLElement>(
+                    '[role="textbox"]',
+                  );
+                const rows = Array.from(
+                  event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                    "section:not([inert]) button[data-ask-option]:enabled",
+                  ),
+                );
+                const index =
+                  event.target instanceof HTMLButtonElement
+                    ? rows.indexOf(event.target)
+                    : -1;
+                const down = event.key === "ArrowDown";
+                const next =
+                  down &&
+                  (event.target === prompt ||
+                    (choosingAgent && event.target === agentPicker.current))
+                    ? rows[0]
+                    : index < 0
+                      ? undefined
+                      : down
+                        ? rows[index + 1]
+                        : index === 0
+                          ? prompt
+                          : rows[index - 1];
+                if (!next) return;
+                event.preventDefault();
+                next.focus();
               }}
             >
-              {conversation ? (
-                <AskConversation
-                  key={conversation.channel.id}
-                  session={session}
-                  channel={
-                    channelList.channels.find(
-                      ({ id }) => id === conversation.channel.id,
-                    ) ?? conversation.channel
-                  }
-                  agent={conversation.agent}
-                  firstSend={conversation.firstSend ?? false}
-                  extensions={extensions}
-                  onOpenChat={() => openChat(conversation.channel.id)}
-                  onArchive={
-                    handoff?.session === session && !handoff.lifecycleDialog
-                      ? (chat) => {
-                          closeForHandoff();
-                          handoff.openLifecycle(
-                            chat,
-                            "archive",
-                            trigger.current ?? undefined,
-                            undefined,
-                            {
-                              close() {},
-                              depart() {
-                                if (
-                                  matchesConversation(
-                                    navigation.snapshot().entry.target,
-                                    scope,
-                                    chat.id,
-                                  )
-                                )
-                                  handoff.openSuccessor.current?.(chat.id);
-                              },
-                            },
+              <motion.div
+                key={conversation?.channel.id ?? "recent"}
+                className="flex min-h-0 flex-col"
+                initial={reduceMotion ? false : { opacity: 0.75 }}
+                animate={{ opacity: 1 }}
+                transition={{
+                  duration: reduceMotion ? 0 : 0.18,
+                  ease: "easeOut",
+                }}
+              >
+                {conversation ? (
+                  <AskConversation
+                    key={conversation.channel.id}
+                    session={session}
+                    channel={
+                      channelList.channels.find(
+                        ({ id }) => id === conversation.channel.id,
+                      ) ?? conversation.channel
+                    }
+                    agent={conversation.agent}
+                    firstSend={conversation.firstSend ?? false}
+                    extensions={extensions}
+                    onPostBack={(target) => {
+                      closeForHandoff();
+                      void navigation.open(target).then((result) => {
+                        if (result.status === "failed")
+                          notify(
+                            "The source couldn’t open. Your draft is saved there.",
+                            "error",
                           );
-                        }
-                      : undefined
-                  }
-                  onOpenSidePane={
-                    canOpenSidePane
-                      ? () => {
-                          if (
-                            askSidePane(session)?.open(conversation.channel.id)
-                          )
-                            closeForHandoff();
-                        }
-                      : undefined
-                  }
-                  onBack={() => setConversation(undefined)}
-                  onOpenLink={(url) => {
-                    const community = splitPartition(scope);
-                    const target = community && buzzLinkTarget(url, community);
-                    if (!target) return false;
-                    openingChat.current = true;
-                    setConversation(undefined);
-                    setOpen(false);
-                    void navigation.open(target);
-                    return true;
-                  }}
-                />
-              ) : (
-                <AgentAskContent
-                  choices={choices}
-                  agents={agents}
-                  saved={saved}
-                  active={active}
-                  name={name}
-                  pickAgent={(pubkey) => {
-                    pickAgent(pubkey);
-                    setEditingAgents(false);
-                    setChoosingAgent(false);
-                    content.current
-                      ?.querySelector<HTMLElement>('[role="textbox"]')
-                      ?.focus();
-                  }}
-                  choosingAgent={choosingAgent}
-                  editingAgents={editingAgents}
-                  setEditingAgents={setEditingAgents}
-                  toggleAgentPicker={() => {
-                    setEditingAgents(false);
-                    setChoosingAgent((current) => !current);
-                  }}
-                  agentPicker={agentPicker}
-                  agentOptionsId={agentOptionsId}
-                  session={session}
-                  extensions={extensions}
-                  busy={busy}
-                  setBusy={setBusy}
-                  onStartFailed={(channelId) => {
-                    setConversation((current) =>
-                      current?.channel.id === channelId ? undefined : current,
-                    );
-                  }}
-                  showChat={(channel, firstSend) => {
-                    if (active)
-                      setConversation({
-                        channel,
-                        firstSend,
-                        agent: { pubkey: active.pubkey, name },
                       });
-                  }}
-                />
-              )}
-            </motion.div>
-          </div>
-        </motion.div>
-      )}
-    </Dialog>
+                    }}
+                    onOpenChat={() => openChat(conversation.channel.id)}
+                    onArchive={
+                      handoff?.session === session && !handoff.lifecycleDialog
+                        ? (chat) => {
+                            closeForHandoff();
+                            handoff.openLifecycle(
+                              chat,
+                              "archive",
+                              trigger.current ?? undefined,
+                              undefined,
+                              {
+                                close() {},
+                                depart() {
+                                  if (
+                                    matchesConversation(
+                                      navigation.snapshot().entry.target,
+                                      scope,
+                                      chat.id,
+                                    )
+                                  )
+                                    handoff.openSuccessor.current?.(chat.id);
+                                },
+                              },
+                            );
+                          }
+                        : undefined
+                    }
+                    onOpenSidePane={
+                      canOpenSidePane
+                        ? () => {
+                            if (
+                              askSidePane(session)?.open(
+                                conversation.channel.id,
+                              )
+                            )
+                              closeForHandoff();
+                          }
+                        : undefined
+                    }
+                    onBack={() => setConversation(undefined)}
+                    onOpenLink={(url) => {
+                      const community = splitPartition(scope);
+                      const target =
+                        community && buzzLinkTarget(url, community);
+                      if (!target) return false;
+                      openingChat.current = true;
+                      setConversation(undefined);
+                      setOpen(false);
+                      void navigation.open(target);
+                      return true;
+                    }}
+                  />
+                ) : (
+                  <AgentAskContent
+                    choices={choices}
+                    agents={agents}
+                    saved={saved}
+                    active={active}
+                    name={name}
+                    pickAgent={(pubkey) => {
+                      pickAgent(pubkey);
+                      setEditingAgents(false);
+                      setChoosingAgent(false);
+                      content.current
+                        ?.querySelector<HTMLElement>('[role="textbox"]')
+                        ?.focus();
+                    }}
+                    choosingAgent={choosingAgent}
+                    editingAgents={editingAgents}
+                    setEditingAgents={setEditingAgents}
+                    toggleAgentPicker={() => {
+                      setEditingAgents(false);
+                      setChoosingAgent((current) => !current);
+                    }}
+                    agentPicker={agentPicker}
+                    agentOptionsId={agentOptionsId}
+                    session={session}
+                    extensions={extensions}
+                    busy={busy}
+                    setBusy={setBusy}
+                    onStartFailed={(channelId) => {
+                      setConversation((current) =>
+                        current?.channel.id === channelId ? undefined : current,
+                      );
+                    }}
+                    showChat={(channel, firstSend) => {
+                      if (active)
+                        setConversation({
+                          channel,
+                          firstSend,
+                          agent: { pubkey: active.pubkey, name },
+                        });
+                    }}
+                    droppedLink={
+                      droppedLink?.agent === active?.pubkey
+                        ? droppedLink
+                        : undefined
+                    }
+                  />
+                )}
+              </motion.div>
+            </div>
+          </motion.div>
+        )}
+      </Dialog>
+    </>
   );
 }
 
@@ -437,6 +506,7 @@ function AgentAskContent({
   setBusy,
   onStartFailed,
   showChat,
+  droppedLink,
 }: {
   choices: ReturnType<typeof useAgentChoices>;
   agents: ReturnType<typeof useAgentChoices>["selectable"];
@@ -456,6 +526,7 @@ function AgentAskContent({
   setBusy: (busy: boolean) => void;
   onStartFailed: (channelId: string) => void;
   showChat: (chat: ChannelSummary, firstSend?: boolean) => void;
+  droppedLink: MessageComposerProps["droppedLink"];
 }) {
   const { scope, sidebarPreferences: preferences } = session;
   const recentChatsId = useId();
@@ -571,6 +642,7 @@ function AgentAskContent({
                   </SurfaceButton>
                 ),
                 draftKey: "ask",
+                droppedLink,
                 recipient: { pubkey: active.pubkey, name },
                 onBusyChange: setBusy,
                 onConfirmed: (id) => void fileChat(id, project),
