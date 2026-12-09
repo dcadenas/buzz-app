@@ -425,6 +425,26 @@ export type ConversationExtensions = Readonly<{
   annotators?: ContributionReader<ComposerAnnotator>;
   sendGates?: ContributionReader<SendGate>;
   detailsPolicies?: ContributionReader<DetailsPolicy>;
+  composerDefaults?: ContributionReader<ComposerDefault>;
+}>;
+/** Who a conversation's top-level composer starts addressed to, such as the
+ * agent that leads a channel. While the composer holds nothing the viewer
+ * typed or edited, Buzz tags this recipient instead of the agents the
+ * viewer's latest top-level message notified, and tags it again after a send
+ * that left the next message addressed to no one. A draft the viewer saved,
+ * including one whose tag they removed, keeps its own recipients. Thread
+ * replies, edits and composers whose page supplies its own default are
+ * unaffected.
+ *
+ * Buzz asks defaults in contribution-key order; the first whose `recipient`
+ * answers a key that can be tagged in that conversation wins. Any other
+ * answer, or a throw, passes to the next. `recipient` must answer at once
+ * from local state: Buzz asks on render. Call the listener given to
+ * `subscribe` whenever an answer may have changed. */
+export type ComposerDefault = Readonly<{
+  id: string;
+  recipient(channelId: string, session: RelaySession): string | undefined;
+  subscribe(listener: () => void): () => void;
 }>;
 /** Decides whether a message a conversation composer is about to publish
  * goes out now. The host asks gates in contribution-key order, after the

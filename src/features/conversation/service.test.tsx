@@ -477,6 +477,33 @@ it("registers a details policy and withdraws it with its plugin", async () => {
   );
 });
 
+it("registers a composer default and withdraws it with its plugin", async () => {
+  const h = harness({
+    inject: ["conversation"],
+    apply(ctx) {
+      expect(() =>
+        ctx.conversation.registerComposerDefault({
+          id: "lead",
+          recipient: () => undefined,
+        } as never),
+      ).toThrow("id, recipient and subscribe");
+      ctx.conversation.registerComposerDefault({
+        id: "lead",
+        recipient: () => "a".repeat(64),
+        subscribe: () => () => {},
+      });
+    },
+  });
+  h.runtime.reconcile([h.plugin]);
+  await vi.waitFor(() =>
+    expect(h.service.composerDefaults.snapshot()).toHaveLength(1),
+  );
+  h.runtime.reconcile([]);
+  await vi.waitFor(() =>
+    expect(h.service.composerDefaults.snapshot()).toHaveLength(0),
+  );
+});
+
 it("publishes a kept message for a plugin", async () => {
   const send = vi.fn(() => "event-id");
   const session = { messages: { send } } as never;

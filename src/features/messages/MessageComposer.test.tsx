@@ -64,6 +64,7 @@ import type {
   CompletionResult,
   ComposerAnnotator,
   ComposerAnnotatorProps,
+  ComposerDefault,
   InlineRenderer,
   LinkPreviewRenderer,
 } from "../conversation/contracts";
@@ -10200,6 +10201,99 @@ it("ends the remembered chain at the root when the viewer's latest message tagge
   h.present(false);
   h.present(true);
   expect(h.input()).toHaveValue("@Honey ");
+});
+
+/** A plugin default that answers `lead` for the "channel" conversation. */
+function pluginDefault(initial?: string) {
+  let lead = initial;
+  const listeners = new Set<() => void>();
+  const entry: Contribution<ComposerDefault> = {
+    id: "lead",
+    key: "test/lead",
+    pluginId: "test",
+    revision: "1",
+    recipient: (channelId) => (channelId === "channel" ? lead : undefined),
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  const none: readonly never[] = [];
+  const entries = [entry];
+  return {
+    extensions: {
+      tools: { snapshot: () => none, subscribe: () => () => {} },
+      inline: { snapshot: () => none, subscribe: () => () => {} },
+      composerDefaults: { snapshot: () => entries, subscribe: () => () => {} },
+    },
+    answer(next: string | undefined) {
+      act(() => {
+        lead = next;
+        for (const listener of listeners) listener();
+      });
+    },
+  };
+}
+
+it("starts a channel composer addressed to a plugin's default, whoever the viewer's latest message tagged", () => {
+  const viewer = "e".repeat(64);
+  const lead = pluginDefault();
+  const h = mount({ extensions: lead.extensions }, undefined, viewer);
+  h.setProfiles(
+    new Map([
+      [first.pubkey, { name: "Honey", isAgent: true }],
+      [second.pubkey, { name: "Bea", isAgent: true }],
+    ]),
+  );
+  const own = (id: string, mentions: readonly string[]) =>
+    editableMessage({ id: id.repeat(64), authorId: viewer, mentions });
+  // Before the plugin answers, the history seeds as before.
+  h.setRows([own("1", [first.pubkey])]);
+  expect(h.input()).toHaveValue("@Honey ");
+  // Its answer, arriving later (its records load), replaces that prefill.
+  lead.answer(second.pubkey);
+  expect(h.input()).toHaveValue("@Bea ");
+  // The viewer's latest top-level message tagged no one: the default stays.
+  h.setRows([own("1", [first.pubkey]), own("2", [])]);
+  expect(h.input()).toHaveValue("@Bea ");
+  expect(viewRevision("scope", "draft:channel")).toBeNull();
+  h.present(false);
+  h.present(true);
+  expect(h.input()).toHaveValue("@Bea ");
+  // A send that tagged no one leaves the next message addressed to it again.
+  act(() => h.input().removeRecipient(second.pubkey));
+  h.fill("FYI pushed back the sync");
+  h.submit();
+  expect(h.messages.send.mock.calls.at(-1)?.[2]).toEqual([]);
+  expect(h.input()).toHaveValue("@Bea ");
+  // A saved draft keeps its own recipients, even with no tag.
+  act(() => h.input().removeRecipient(second.pubkey));
+  h.fill("Just for people");
+  act(() => h.input().blur());
+  h.present(false);
+  h.present(true);
+  expect(h.input()).toHaveValue("Just for people");
+  // Thread replies seed from their thread, never from the default.
+  h.retarget({
+    threadRootId: "channel-id",
+    threadSeed: startedSeed([first.pubkey]),
+  });
+  expect(h.input()).toHaveValue("@Honey ");
+});
+
+it("tags a plugin's default only once it is a member with a known name", () => {
+  const outsider = "f".repeat(64);
+  const lead = pluginDefault(outsider);
+  const h = mount({ extensions: lead.extensions });
+  h.setProfiles(
+    new Map([
+      [outsider, { name: "Outsider", isAgent: true }],
+      [second.pubkey, { name: "Bea", isAgent: true }],
+    ]),
+  );
+  expect(h.input()).toHaveValue("");
+  lead.answer(second.pubkey);
+  expect(h.input()).toHaveValue("@Bea ");
 });
 
 it("ends the remembered chain when the viewer's latest message tagged only people, once their profiles are known", () => {

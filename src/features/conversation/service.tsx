@@ -44,6 +44,7 @@ import type {
   MessageRenderer,
   IdentityMark,
   DetailsPolicy,
+  ComposerDefault,
   MessageAction,
   ContributionReader,
   PageTabsProps,
@@ -136,6 +137,9 @@ export type Conversation = {
   detailsPolicies: ContributionReader<DetailsPolicy>;
   /** Opens details messages in full where they first show; see `DetailsPolicy`. */
   registerDetailsPolicy(policy: DetailsPolicy): void;
+  composerDefaults: ContributionReader<ComposerDefault>;
+  /** Names who a top-level composer starts addressed to; see `ComposerDefault`. */
+  registerComposerDefault(value: ComposerDefault): void;
   /** Publishes a message a send gate kept, as the same event the composer
    * would have sent, and resolves to its event id. It doesn't repeat the
    * composer's checks. Rejects when the session can't send it. */
@@ -271,6 +275,8 @@ export class ConversationService extends Service implements Conversation {
   private readonly sendGateEntries;
   readonly detailsPolicies;
   private readonly detailsPolicyEntries;
+  readonly composerDefaults;
+  private readonly composerDefaultEntries;
   private readonly tabEntries;
   private readonly workspaceEntries;
   readonly chatMenus;
@@ -378,6 +384,12 @@ export class ConversationService extends Service implements Conversation {
     this.detailsPolicies = {
       snapshot: detailsPolicies.snapshot,
       subscribe: detailsPolicies.subscribe,
+    };
+    const composerDefaults = createContributions<ComposerDefault>(ctx);
+    this.composerDefaultEntries = composerDefaults;
+    this.composerDefaults = {
+      snapshot: composerDefaults.snapshot,
+      subscribe: composerDefaults.subscribe,
     };
     const tabs = createContributions<{
       id: string;
@@ -525,6 +537,18 @@ export class ConversationService extends Service implements Conversation {
     )
       throw new Error("A details policy needs an id, title and opensByDefault");
     this.detailsPolicyEntries.register(this.ctx, value);
+  }
+  registerComposerDefault(value: ComposerDefault) {
+    if (
+      !value ||
+      !/^[a-z0-9][a-z0-9._-]*$/.test(value.id) ||
+      typeof value.recipient !== "function" ||
+      typeof value.subscribe !== "function"
+    )
+      throw new Error(
+        "A composer default needs an id, recipient and subscribe functions",
+      );
+    this.composerDefaultEntries.register(this.ctx, value);
   }
   publish(session: RelaySession, message: OutgoingMessage) {
     return publishOutgoing(session, message);

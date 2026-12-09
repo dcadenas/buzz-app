@@ -1,6 +1,7 @@
 import { createPortal } from "react-dom";
 import { ForwardDisclosure } from "./ForwardDisclosure";
 import { pastedForward } from "./forward-clipboard";
+import { usePluginComposerDefault } from "./composer-default";
 import { ComposerForward, useComposerForward } from "./ComposerForward";
 import { draftEditorId, traceDraft } from "../../shared/draft-diagnostics";
 import {
@@ -730,7 +731,7 @@ function Composer({
   submission,
   soloConversation,
   ownSoloConversation = false,
-  defaultMention,
+  defaultMention: pageDefaultMention,
   shown = true,
   requireMention = false,
   chatPresentation = false,
@@ -819,6 +820,17 @@ function Composer({
     !threadRootId && !solo && channelType !== "dm" && channelType !== "solo";
   const host = fullSession(session);
   const agentChoices = inviteAgents || solo;
+  // A top-level composer whose page supplies no default takes the first
+  // plugin's (see ComposerDefault), ahead of the viewer's latest message.
+  const pluginDefault = usePluginComposerDefault(
+    extensions?.composerDefaults,
+    session,
+    channelId,
+    !pageDefaultMention && !threadRootId && !submission,
+    agentChoices,
+    mentionRoster,
+  );
+  const defaultMention = pageDefaultMention ?? pluginDefault;
   const recoveryKey = `${scope}:${draftKey}`;
   const sendPending = useBackgroundSendPending(session, recoveryKey);
   const [accepted, setAccepted] = useState(() => {
@@ -4534,7 +4546,10 @@ function Composer({
           followUp.text.length,
         );
       setError(undefined);
-      autoTagged.current = draftKey;
+      // A plugin's default addresses each new message: a follow-up that
+      // addresses no one is tagged for it again.
+      autoTagged.current =
+        pluginDefault && !followUp.recipients.length ? undefined : draftKey;
       automaticTag.current = followUp.recipients.length
         ? JSON.stringify(followUp)
         : undefined;
