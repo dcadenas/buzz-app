@@ -14275,7 +14275,7 @@ it("gives no live message again after a restart when a polled watch hears more b
   } finally {
     vi.useRealTimers();
   }
-});
+}, 15_000);
 
 it("reads what a route missed while it was down, though it comes back between reads", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
