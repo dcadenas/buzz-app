@@ -484,6 +484,7 @@ export function Welcome({
   const holding =
     state.status === "missing" && invited && finding ? finding : undefined;
   const launched = useRef(false);
+  // Must stay above the OS-link effect: the launch link has to apply last.
   // Read once, when the saved identity's answer is known.
   useEffect(() => {
     if (launched.current || state.status === "loading") return;
