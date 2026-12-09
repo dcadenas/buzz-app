@@ -23,7 +23,7 @@ import { isThreadContent, threadReference } from "./thread-reference";
 import { reactionTarget as reactionTargetId } from "./reaction-target";
 import { safeMessageUrl } from "./message-content";
 import type { EventData } from "./events";
-import type { Outbox, OutboxRecovery } from "./outbox";
+import type { Outbox, OutboxRecovery, OutgoingEvent } from "./outbox";
 import { signedMessageTokenTags } from "../messages/message-tokens";
 import type { AgentInvocationIntent } from "../agents/session-admission";
 import { PIN_KIND, UNPIN_KIND } from "./pins";
@@ -59,6 +59,8 @@ export const MODEL_TAG = "model";
 export type RunPick = Readonly<{ model?: string; effort?: string }>;
 /** The model and effort picked for each addressed agent, by pubkey. */
 export type MentionPicks = Readonly<Record<string, RunPick>>;
+
+const NO_OPERATIONS: readonly OutgoingEvent[] = Object.freeze([]);
 
 /** Domain convenience only. Delivery and read reconciliation remain session-owned. */
 export function createMessages(
@@ -533,6 +535,46 @@ export function createMessages(
       ],
     };
   };
+  // Every message row asks which unconfirmed reaction operations name it.
+  // Resolving a deletion's target scans loaded events, so answer all rows from
+  // one pass over the outbox. A deletion's target may load after the pass, so
+  // the answer lives only until the current task's microtasks have run.
+  let operationsByTarget:
+    | {
+        raw: readonly OutgoingEvent[];
+        byTarget: ReadonlyMap<string, readonly OutgoingEvent[]>;
+      }
+    | undefined;
+  const reactionTargetOf = (event: Pick<EventData, "kind" | "tags">) => {
+    if (event.kind === 7) return reactionTargetId(event);
+    const target = event.tags.find(([name]) => name === "e")?.[1];
+    if (event.kind !== 5 || !target) return undefined;
+    const original = find(target);
+    return original?.kind === 7 ? reactionTargetId(original) : undefined;
+  };
+  const unconfirmedReactions = (raw: readonly OutgoingEvent[]) => {
+    if (operationsByTarget?.raw === raw) return operationsByTarget.byTarget;
+    const byTarget = new Map<string, OutgoingEvent[]>();
+    for (const item of raw) {
+      if (
+        item.delivery !== "sending" &&
+        item.delivery !== "failed" &&
+        item.delivery !== "unknown"
+      )
+        continue;
+      const target = reactionTargetOf(item.event);
+      if (target === undefined) continue;
+      const items = byTarget.get(target);
+      if (items) items.push(item);
+      else byTarget.set(target, [item]);
+    }
+    const built = { raw, byTarget };
+    operationsByTarget = built;
+    queueMicrotask(() => {
+      if (operationsByTarget === built) operationsByTarget = undefined;
+    });
+    return byTarget;
+  };
   return Object.freeze({
     forwardProblem(
       channelId: string,
@@ -892,12 +934,15 @@ export function createMessages(
           });
         }
       : undefined,
-    reactionTarget(event: Pick<EventData, "kind" | "tags">) {
-      if (event.kind === 7) return reactionTargetId(event);
-      const target = event.tags.find(([name]) => name === "e")?.[1];
-      if (event.kind !== 5 || !target) return undefined;
-      const original = find(target);
-      return original?.kind === 7 ? reactionTargetId(original) : undefined;
+    reactionTarget: reactionTargetOf,
+    /** The sending, failed or unknown reaction operations in `snapshot` that
+     * name `messageId`, in snapshot order. Costs one pass per snapshot, however
+     * many messages ask. */
+    unconfirmedReactions(
+      snapshot: readonly OutgoingEvent[],
+      messageId: string,
+    ): readonly OutgoingEvent[] {
+      return unconfirmedReactions(snapshot).get(messageId) ?? NO_OPERATIONS;
     },
     retry(id: string) {
       outbox?.retry(id);

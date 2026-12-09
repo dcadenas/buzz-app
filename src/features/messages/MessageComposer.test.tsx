@@ -390,6 +390,7 @@ function mount(
       ]);
       return "edit-id";
     }),
+    unconfirmedReactions: () => [],
     send: vi.fn<RelaySession["messages"]["send"]>(() => "channel-id"),
     reply: vi.fn<RelaySession["messages"]["reply"]>(() => "reply-id"),
   };
