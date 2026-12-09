@@ -254,7 +254,7 @@ export function deletionApplies(
   event: EventData,
   signingAuthority: string | undefined,
 ) {
-  const messageKind = [9, 40002].includes(event.kind);
+  const messageKind = event.kind === 9 || event.kind === 40002;
   const nip09 = deletion.kind === 5 || deletion.kind === 9005;
   return (
     (nip09 && deletion.pubkey === event.pubkey) ||
@@ -332,7 +332,7 @@ export function foldMessages(
   const byAuthor = (item: EventData, event: EventData) =>
     item.pubkey === event.pubkey ||
     item.pubkey === messageAuthor(event, signingAuthority) ||
-    ([9, 40002].includes(event.kind) &&
+    ((event.kind === 9 || event.kind === 40002) &&
       item.tags.some((entry) => entry[0] === "h" && entry[1] === channelId) &&
       item.pubkey === agentOwner?.(messageAuthor(event, signingAuthority)));
   const deleted = (event: EventData) =>

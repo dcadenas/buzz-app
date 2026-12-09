@@ -1610,6 +1610,45 @@ it("Inbox rows carry their preview message's signed mentions and edit state", ()
   expect(preview()?.edited).toBe(true);
 });
 
+it("Inbox previews apply each channel's own edits and deletions across several channels", () => {
+  const h = setup();
+  for (const channel of ["room", "side", "calm"]) h.grant(channel);
+  const mention = (channel: string, text: string, at: number) =>
+    message(h.alice, channel, `@viewer ${text}`, at, [["p", h.viewer.pubkey]]);
+  const roomOne = mention("room", "room one", 12);
+  const roomTwo = mention("room", "room two", 20);
+  const sideOne = mention("side", "side one", 13);
+  const sideTwo = mention("side", "side two", 21);
+  const calmOne = mention("calm", "calm one", 14);
+  const calmTwo = mention("calm", "calm two", 22);
+  h.emit([roomOne, roomTwo, sideOne, sideTwo, calmOne, calmTwo]);
+  const edit = (target: RelayEvent, content: string) =>
+    signed(h.alice, { kind: 40003, content, tags: [["e", target.id]] });
+  const remove = (target: RelayEvent) =>
+    signed(h.alice, { kind: 5, content: "", tags: [["e", target.id]] });
+  const roomEdit = edit(roomTwo, "@viewer room edited");
+  const calmEdit = edit(calmOne, "@viewer calm edited");
+  h.emit([roomEdit, calmEdit]);
+  // An edit that is itself deleted no longer applies, and a deletion in one
+  // channel leaves the others alone.
+  h.emit([remove(calmEdit), remove(sideTwo)]);
+  const item = (target: RelayEvent) =>
+    h.session.unread
+      .inbox()
+      .items.find((row) => row.previewMessageId === target.id);
+  expect(item(roomTwo)).toMatchObject({
+    preview: "@viewer room edited",
+    previewMentions: { edited: true },
+  });
+  expect(item(roomOne)?.preview).toBe("@viewer room one");
+  expect(item(roomOne)?.previewMentions?.edited).toBeUndefined();
+  expect(item(calmOne)?.preview).toBe("@viewer calm one");
+  expect(item(calmOne)?.previewMentions?.edited).toBeUndefined();
+  expect(item(calmTwo)?.preview).toBe("@viewer calm two");
+  expect(item(sideTwo)).toBeUndefined();
+  expect(item(sideOne)?.preview).toBe("@viewer side one");
+});
+
 it("activity attachment labels follow edits and notify preview subscribers", () => {
   const h = setup();
   h.grant("room");
