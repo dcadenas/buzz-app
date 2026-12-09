@@ -521,9 +521,11 @@ tier (see [Plugins](plugins.md)), so this contract may change.
   Buzz tags it only once it is a member of that conversation with a known name.
   Buzz asks on render, so answer at once from local state, and call the
   `subscribe` listener whenever the answer may have changed.
-- While the composer holds nothing the viewer typed or edited, the default
-  replaces the agents the viewer's latest top-level message notified. After a
-  send that leaves the next message addressed to no one, Buzz tags it again.
+- While the composer holds nothing the viewer typed, edited or attached, the
+  default replaces the agents the viewer's latest top-level message notified.
+  After a send that leaves the next message addressed to no one, Buzz tags it
+  again. Until the viewer changes the draft, the tag follows later answers, and
+  Buzz removes it when no default answers.
 - A draft the viewer saved keeps its own recipients, including one whose tag
   they removed. Thread replies, edits and composers whose page passes its own
   `defaultMention` are unaffected.

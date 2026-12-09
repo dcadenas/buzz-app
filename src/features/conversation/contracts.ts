@@ -429,9 +429,11 @@ export type ConversationExtensions = Readonly<{
 }>;
 /** Who a conversation's top-level composer starts addressed to, such as the
  * agent that leads a channel. While the composer holds nothing the viewer
- * typed or edited, Buzz tags this recipient instead of the agents the
- * viewer's latest top-level message notified, and tags it again after a send
- * that left the next message addressed to no one. A draft the viewer saved,
+ * typed, edited or attached, Buzz tags this recipient instead of the agents
+ * the viewer's latest top-level message notified, and tags it again after a
+ * send that left the next message addressed to no one. Until the viewer
+ * changes the draft, the tag follows later answers, and is removed when no
+ * default answers. A draft the viewer saved,
  * including one whose tag they removed, keeps its own recipients. Thread
  * replies, edits and composers whose page supplies its own default are
  * unaffected.

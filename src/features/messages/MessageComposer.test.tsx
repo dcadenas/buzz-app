@@ -10296,6 +10296,135 @@ it("tags a plugin's default only once it is a member with a known name", () => {
   expect(h.input()).toHaveValue("@Bea ");
 });
 
+it("tags a plugin's default only into a draft holding nothing the viewer put in or edited", () => {
+  const viewer = "e".repeat(64);
+  const lead = pluginDefault();
+  const h = mount({ extensions: lead.extensions }, undefined, viewer);
+  h.setProfiles(
+    new Map([
+      [first.pubkey, { name: "Honey", isAgent: true }],
+      [second.pubkey, { name: "Bea", isAgent: true }],
+    ]),
+  );
+  h.setRows([
+    editableMessage({
+      id: "1".repeat(64),
+      authorId: viewer,
+      mentions: [first.pubkey],
+    }),
+  ]);
+  expect(h.input()).toHaveValue("@Honey ");
+  // The viewer clears the history seed before the plugin answers.
+  h.fill("");
+  lead.answer(second.pubkey);
+  expect(h.input()).toHaveValue("");
+  // Shown again, the empty draft takes the default.
+  h.present(false);
+  h.present(true);
+  expect(h.input()).toHaveValue("@Bea ");
+});
+
+it("keeps a plugin's default out of a draft holding only a GIF", () => {
+  writeView("scope", "draft:channel", {
+    text: "",
+    recipients: [],
+    gifs: ["![Party](https://example.org/party.gif)"],
+  });
+  const lead = pluginDefault(second.pubkey);
+  const h = mount({ extensions: lead.extensions });
+  h.setProfiles(
+    new Map([
+      [first.pubkey, { name: "Honey", isAgent: true }],
+      [second.pubkey, { name: "Bea", isAgent: true }],
+    ]),
+  );
+  expect(h.input()).toHaveValue("");
+  lead.answer(first.pubkey);
+  h.present(false);
+  h.present(true);
+  expect(h.input()).toHaveValue("");
+  expect(readView("scope", "draft:channel", "")).toMatchObject({
+    recipients: [],
+  });
+});
+
+it("keeps a plugin's default out of a draft holding only an attachment", async () => {
+  const key = keypair();
+  const lead = pluginDefault(key.pubkey);
+  const h = await mountUploadComposer({
+    members: [key.pubkey],
+    profiles: [
+      signed(key, {
+        kind: 0,
+        content: JSON.stringify({ name: "Honey", is_agent: true }),
+        tags: [],
+      }),
+    ],
+    extensions: lead.extensions,
+  });
+  await act(() => h.owner.session.profiles.ensure([key.pubkey]));
+  await waitFor(() => expect(h.input()).toHaveValue("@Honey "));
+  act(() => h.input().removeRecipient(key.pubkey));
+  h.fill("");
+  attachByPaste(h.input(), attachmentFile());
+  await waitFor(() =>
+    expect(within(h.form()).getByText("notes.txt")).toBeVisible(),
+  );
+  h.present(false);
+  h.present(true);
+  lead.answer(key.pubkey);
+  expect(h.input()).toHaveValue("");
+});
+
+it("follows a plugin's later answers in its own untouched prefill", () => {
+  const lead = pluginDefault(second.pubkey);
+  const h = mount({ extensions: lead.extensions });
+  h.setProfiles(
+    new Map([
+      [first.pubkey, { name: "Honey", isAgent: true }],
+      [second.pubkey, { name: "Bea", isAgent: true }],
+    ]),
+  );
+  expect(h.input()).toHaveValue("@Bea ");
+  // The Lead changes while the channel stays open.
+  lead.answer(first.pubkey);
+  expect(h.input()).toHaveValue("@Honey ");
+  // The plugin no longer answers: its prefill is withdrawn.
+  lead.answer(undefined);
+  expect(h.input()).toHaveValue("");
+  lead.answer(second.pubkey);
+  expect(h.input()).toHaveValue("@Bea ");
+  expect(viewRevision("scope", "draft:channel")).toBeNull();
+  // Once the viewer edits the draft, it is theirs.
+  h.fill("@Bea thanks");
+  lead.answer(first.pubkey);
+  expect(h.input()).toHaveValue("@Bea thanks");
+});
+
+it.each([
+  ["the default first", [first.pubkey, second.pubkey]],
+  ["the default second", [second.pubkey, first.pubkey]],
+])(
+  "replaces a history seed that tags others too with a plugin's default (%s)",
+  (_order, mentions) => {
+    const viewer = "e".repeat(64);
+    const lead = pluginDefault();
+    const h = mount({ extensions: lead.extensions }, undefined, viewer);
+    h.setProfiles(
+      new Map([
+        [first.pubkey, { name: "Honey", isAgent: true }],
+        [second.pubkey, { name: "Bea", isAgent: true }],
+      ]),
+    );
+    h.setRows([
+      editableMessage({ id: "1".repeat(64), authorId: viewer, mentions }),
+    ]);
+    expect(h.input().value).toMatch(/^@(Honey @Bea|Bea @Honey) $/);
+    lead.answer(first.pubkey);
+    expect(h.input()).toHaveValue("@Honey ");
+  },
+);
+
 it("ends the remembered chain when the viewer's latest message tagged only people, once their profiles are known", () => {
   const viewer = "e".repeat(64);
   const h = mount({}, undefined, viewer);
