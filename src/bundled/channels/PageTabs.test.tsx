@@ -45,61 +45,76 @@ const panelLinkMessage: ChannelMessage = {
 };
 
 // The tab's own conversation has its mounted suite; this owner places it.
-vi.mock("./ConversationTab", () => ({
-  ConversationTab: ({
-    tab,
-    channel,
-    visit,
-    onResolvedRoot,
-    parent,
-    intro,
-    trailing,
-    canOpenLink,
-    openLink,
-  }: {
-    intro?: import("react").ReactNode;
-    trailing?: { content(state: object): import("react").ReactNode };
-    tab: Tab;
-    channel: { name: string };
-    visit: boolean;
-    onResolvedRoot?: (rootId: string) => void;
-    parent?: { label: string; open(): void };
-    canOpenLink(target: string): boolean;
-    openLink(target: string): boolean;
-  }) => (
-    <div
-      data-tab={tab.id}
-      data-message={tab.messageId}
-      data-reveal={tab.revealRequest}
-      data-mark-read={tab.kind === "conversation" ? tab.markRead : undefined}
-      data-focus={tab.focusRequest}
-      data-reply={tab.kind === "thread" ? tab.replyRequest : undefined}
-    >
-      {intro}
-      {tab.kind} in {channel.name}
-      {trailing?.content({ expanded: false, toggle() {} })}
-      {tab.messageId === panelLinkMessage.id && (
-        <MessageMarkdown
-          row={panelLinkMessage}
-          media={() => undefined}
-          canOpenLink={canOpenLink}
-          onOpenLink={openLink}
-        />
-      )}
-      {!visit && " unvisited"}
-      {onResolvedRoot && (
-        <button type="button" onClick={() => onResolvedRoot("older")}>
-          Resolve root
-        </button>
-      )}
-      {parent && (
-        <button type="button" onClick={parent.open}>
-          {parent.label}
-        </button>
-      )}
-    </div>
-  ),
-}));
+vi.mock("./ConversationTab", async () => {
+  const hold = await import("../../features/messages/reply-hold");
+  // What the tab's own composer reads, as the real tab claims it.
+  const Composer = () => {
+    const { composerDefault } = hold.useReplyHold();
+    return composerDefault ? (
+      <p>Composer addressed to {composerDefault}</p>
+    ) : null;
+  };
+  return {
+    ConversationTab: ({
+      tab,
+      channel,
+      visit,
+      onResolvedRoot,
+      parent,
+      intro,
+      trailing,
+      canOpenLink,
+      openLink,
+    }: {
+      intro?: import("react").ReactNode;
+      trailing?: { content(state: object): import("react").ReactNode };
+      tab: Tab;
+      channel: { name: string };
+      visit: boolean;
+      onResolvedRoot?: (rootId: string) => void;
+      parent?: { label: string; open(): void };
+      canOpenLink(target: string): boolean;
+      openLink(target: string): boolean;
+    }) => (
+      <div
+        data-tab={tab.id}
+        data-message={tab.messageId}
+        data-reveal={tab.revealRequest}
+        data-mark-read={tab.kind === "conversation" ? tab.markRead : undefined}
+        data-focus={tab.focusRequest}
+        data-reply={tab.kind === "thread" ? tab.replyRequest : undefined}
+      >
+        {intro}
+        {tab.kind} in {channel.name}
+        {trailing?.content({ expanded: false, toggle() {} })}
+        {tab.messageId === panelLinkMessage.id && (
+          <MessageMarkdown
+            row={panelLinkMessage}
+            media={() => undefined}
+            canOpenLink={canOpenLink}
+            onOpenLink={openLink}
+          />
+        )}
+        {!visit && " unvisited"}
+        {onResolvedRoot && (
+          <button type="button" onClick={() => onResolvedRoot("older")}>
+            Resolve root
+          </button>
+        )}
+        {parent && (
+          <button type="button" onClick={parent.open}>
+            {parent.label}
+          </button>
+        )}
+        <hold.ClaimMainDraft>
+          <hold.MainComposer>
+            <Composer />
+          </hold.MainComposer>
+        </hold.ClaimMainDraft>
+      </div>
+    ),
+  };
+});
 beforeEach(() => {
   vi.stubGlobal(
     "ResizeObserver",
@@ -557,6 +572,32 @@ it("a workspace gives its trailing content to its main reader", () => {
     />,
   );
   expect(screen.getByText("Decision card")).toBeVisible();
+});
+
+it("a workspace gives its composerDefault to its main reader's composer", () => {
+  const f = fixture();
+  cleanup();
+  const workspace = (composerDefault?: string) => (
+    <ConversationWorkspace
+      id="task"
+      session={f.session}
+      scope="origin:viewer"
+      target={{ channelId: "alpha", threadId: "root" }}
+      label="Task"
+      host={f.host}
+      composerDefault={composerDefault}
+    />
+  );
+  const view = render(workspace("a".repeat(64)));
+  expect(
+    screen.getByText(`Composer addressed to ${"a".repeat(64)}`),
+  ).toBeVisible();
+  view.rerender(workspace("b".repeat(64)));
+  expect(
+    screen.getByText(`Composer addressed to ${"b".repeat(64)}`),
+  ).toBeVisible();
+  view.rerender(workspace());
+  expect(screen.queryByText(/Composer addressed to/)).toBeNull();
 });
 
 it("updates links in the main reader when a panel is added or removed", async () => {

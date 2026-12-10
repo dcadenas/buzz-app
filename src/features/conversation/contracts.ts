@@ -703,6 +703,7 @@ export type WorkspaceSlots = Readonly<{
   trailing?: true;
   aside?: true;
   replyHold?: true;
+  composerDefault?: true;
 }>;
 /** The ordinary Solo New chat editor in a plugin-owned page. */
 export type NewChatProps = Readonly<{
@@ -776,6 +777,15 @@ export type ConversationWorkspaceProps = {
    * after any saved text. Until then, no other `id` or conversation shows it.
    * Keep `id` the same through a hold and its release. */
   replyHold?: boolean;
+  /** Who the workspace's main composer, in the thread or channel that
+   * `target` names, starts addressed to: a pubkey, such as the agent working
+   * on the page's task. It is treated like a `ComposerDefault`, ahead of any
+   * plugin's: the composer tags it while it holds nothing the viewer typed,
+   * edited or attached, follows a changed value, and tags it again after a
+   * send that addressed no one. A saved draft keeps its own recipients.
+   * Conversations the workspace opens beside it, and the same thread shown
+   * elsewhere, keep their usual seed. */
+  composerDefault?: string | undefined;
 };
 /** `keep` opens a tab beside the others instead of in place of the last.
  * `markRead: false` keeps a conversation tab from marking what it shows read,

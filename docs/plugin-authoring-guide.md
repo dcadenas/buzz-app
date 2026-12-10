@@ -202,6 +202,17 @@ text. If you never release, it stays with that `id` only, so give each task
 or page its own `id`. On an older host, wait to mount the workspace until you
 confirm the target.
 
+Check `ctx.conversation.workspaceSlots?.composerDefault === true` before
+relying on `composerDefault`, a pubkey such as the agent working on your
+page's task. The workspace's main composer, in the thread or channel that
+`target` names, starts addressed to it, ahead of any `registerComposerDefault`
+answer and the viewer's latest message. It follows the same rules: it tags
+only a draft holding nothing the viewer typed, edited or attached, follows a
+changed value, and tags it again after a send that addressed no one. A saved
+draft keeps its own recipients. Conversations opened beside the main tab, and
+the same thread shown in Channels, keep their usual seed. Older hosts ignore
+the prop.
+
 For `ctx.agents.ui.Transcript`, give each turn a unique `turnId` that stays the same across reads. Return a new turn when it changes. Leave previously returned turns and their items untouched.
 
 A contributed page can opt into handling **Reload Buzz** (`⌘R` / `Ctrl+R`, or the user's rebound shortcut) while it is the visible, uncovered page by registering a synchronous handler on its `navigation` prop inside an effect (check `navigation?.onReload` for older hosts): `useEffect(() => navigation?.onReload?.(() => { refresh(); return true; }), [navigation])`. Return `true` synchronously to consume the reload and handle async refresh work yourself; return `false` to fall back to Buzz's ordinary community reload. The handler unregisters automatically when the page navigates away, its plugin disables or reloads, or its `navigation.forSession(...)` binding changes; still return the unregister function from `useEffect` cleanup. Pages covered by Settings, another modal, or a focused or covering companion panel stay suspended until uncovered (modeless dialogs leave the page eligible). **Reload Buzz and restart agents** (`⌘⇧R` / `Ctrl+Shift+R`) is unchanged.

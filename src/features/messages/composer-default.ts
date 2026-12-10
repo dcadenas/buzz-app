@@ -13,6 +13,24 @@ type Roster = readonly MentionRecipient[];
 const unsubscribed = () => () => {};
 const warned = new Set<string>();
 
+/** A page's own default recipient (a workspace's `composerDefault`), read
+ * like a plugin's: the same admission and name checks apply. */
+export function pageComposerDefault(
+  pubkey: string,
+): ContributionReader<ComposerDefault> {
+  const entries = [
+    {
+      id: "page",
+      key: "page",
+      pluginId: "host",
+      revision: pubkey,
+      recipient: () => pubkey,
+      subscribe: unsubscribed,
+    },
+  ];
+  return { snapshot: () => entries, subscribe: unsubscribed };
+}
+
 /** The first plugin default, in contribution-key order, that this
  * conversation can tag under a known name, as `pubkey\nname`. */
 function pluginDefaultKey(

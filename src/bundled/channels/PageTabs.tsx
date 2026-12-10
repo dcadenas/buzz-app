@@ -82,6 +82,7 @@ export function ConversationWorkspace(
       target={JSON.stringify(props.target)}
       session={props.session}
       channelId={props.target.channelId}
+      composerDefault={props.composerDefault}
     >
       <PageTabs {...props} workspace={props}>
         {() => null}

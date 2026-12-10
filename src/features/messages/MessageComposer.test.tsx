@@ -561,16 +561,19 @@ function mount(
   let held: boolean | undefined;
   // Whether the reader has shown this composer is the target's.
   let known = true;
+  // A page workspace's composerDefault, once a test sets it.
+  let workspaceDefault: string | undefined;
   const holding = (node: ReactNode) =>
-    held === undefined ? (
+    held === undefined && workspaceDefault === undefined ? (
       node
     ) : (
       <ReplyHold
         id="page-task"
-        held={held}
+        held={!!held}
         target={`${props.channelId}:${props.threadRootId ?? ""}`}
         session={props.session}
         channelId={props.channelId}
+        composerDefault={workspaceDefault}
       >
         <HeldReplies>
           <ClaimMainDraft>
@@ -656,6 +659,12 @@ function mount(
     ) {
       held = next;
       props = { ...props, ...target };
+      view.rerender(tree());
+    },
+    /** Shows the composer as a page workspace's main composer whose
+     * `composerDefault` is `pubkey`. */
+    setWorkspaceDefault(pubkey: string | undefined) {
+      workspaceDefault = pubkey;
       view.rerender(tree());
     },
     /** A fresh composer for the same chat, as after navigating away and back.
@@ -10400,6 +10409,69 @@ it("follows a plugin's later answers in its own untouched prefill", () => {
   h.fill("@Bea thanks");
   lead.answer(first.pubkey);
   expect(h.input()).toHaveValue("@Bea thanks");
+});
+
+it("starts a workspace's thread composer addressed to its composerDefault, whoever the viewer's latest reply tagged", () => {
+  const h = mount({
+    threadRootId: "channel-id",
+    threadSeed: startedSeed([first.pubkey]),
+  });
+  h.setProfiles(
+    new Map([
+      [first.pubkey, { name: "Honey", isAgent: true }],
+      [second.pubkey, { name: "Bea", isAgent: true }],
+    ]),
+  );
+  // Outside a workspace, a thread seeds from the viewer's latest reply.
+  expect(h.input()).toHaveValue("@Honey ");
+  h.setWorkspaceDefault(second.pubkey);
+  expect(h.input()).toHaveValue("@Bea ");
+  expect(viewRevision("scope", "draft:channel:thread:channel-id")).toBeNull();
+  // The viewer's latest reply tagged no one: the default stays.
+  h.retarget({ threadSeed: startedSeed([]) });
+  expect(h.input()).toHaveValue("@Bea ");
+  // The page's task gets another agent while the page stays open.
+  h.setWorkspaceDefault(first.pubkey);
+  expect(h.input()).toHaveValue("@Honey ");
+  // A reply that tagged no one leaves the next one addressed to it again.
+  act(() => h.input().removeRecipient(first.pubkey));
+  h.fill("FYI for people");
+  h.submit();
+  expect(h.messages.reply.mock.calls.at(-1)?.[3]).toEqual([]);
+  expect(h.input()).toHaveValue("@Honey ");
+  // Once the viewer edits the draft, it is theirs.
+  h.fill("@Honey thanks");
+  h.setWorkspaceDefault(second.pubkey);
+  expect(h.input()).toHaveValue("@Honey thanks");
+});
+
+it("tags a workspace's composerDefault only once it is a member with a known name", () => {
+  const outsider = "f".repeat(64);
+  const h = mount({ threadRootId: "channel-id" });
+  h.setProfiles(
+    new Map([
+      [outsider, { name: "Outsider", isAgent: true }],
+      [second.pubkey, { name: "Bea", isAgent: true }],
+    ]),
+  );
+  h.setWorkspaceDefault(outsider);
+  expect(h.input()).toHaveValue("");
+  h.setWorkspaceDefault(second.pubkey);
+  expect(h.input()).toHaveValue("@Bea ");
+});
+
+it("prefers a workspace's composerDefault to a plugin's in its channel composer", () => {
+  const lead = pluginDefault(first.pubkey);
+  const h = mount({ extensions: lead.extensions });
+  h.setProfiles(
+    new Map([
+      [first.pubkey, { name: "Honey", isAgent: true }],
+      [second.pubkey, { name: "Bea", isAgent: true }],
+    ]),
+  );
+  expect(h.input()).toHaveValue("@Honey ");
+  h.setWorkspaceDefault(second.pubkey);
+  expect(h.input()).toHaveValue("@Bea ");
 });
 
 it("keeps a plugin's later answers out of a scheduled message being edited", () => {

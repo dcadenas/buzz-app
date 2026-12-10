@@ -108,6 +108,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
         trailing: true,
         aside: true,
         replyHold: true,
+        composerDefault: true,
       },
     },
   );
