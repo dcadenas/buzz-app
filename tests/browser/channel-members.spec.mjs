@@ -263,6 +263,7 @@ test.describe("scoped Members history", () => {
     });
     await expect(dialog.getByRole("searchbox")).toBeFocused();
     await page.reload();
+    await page.waitForFunction(() => !!window.fixtureNavigation);
     await expect
       .poll(() =>
         page.evaluate(() => window.fixtureNavigation.snapshot().status),
