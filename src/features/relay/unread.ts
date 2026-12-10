@@ -30,6 +30,7 @@ import { LIVE_RESUME_LAG } from "./live";
 import type { Priority, RelayReader } from "./reader";
 import { foldMessages, deletionApplies, messageAuthor } from "./fold";
 import { compareIds, eventMs } from "./message-order";
+import { readErrorKind } from "./errors";
 import { threadReference } from "./thread-reference";
 import {
   memoryThreadFollows,
@@ -787,6 +788,8 @@ export function createUnread({
   }
   let scheduled = false;
   let failures = 0;
+  /** Lookups whose batch the relay rejected the same way each time. */
+  const rejected = new Map<string, number>();
   let retry: ReturnType<typeof setTimeout> | undefined;
   const membershipListeners = new Set<() => void>();
   function mentionsViewer(event: RelayEvent): boolean {
@@ -2436,6 +2439,7 @@ export function createUnread({
     queued.clear();
     retracted.clear();
     witnesses.clear();
+    rejected.clear();
     failures = 0;
     if (retry) clearTimeout(retry);
     retry = undefined;
@@ -2535,10 +2539,17 @@ export function createUnread({
       pages >= 9
     )
       return [...rows];
-    return [
-      ...rows,
-      ...(await viewerReplies(channelId, parents, signal, oldest, pages + 1)),
-    ];
+    try {
+      return [
+        ...rows,
+        ...(await viewerReplies(channelId, parents, signal, oldest, pages + 1)),
+      ];
+    } catch (error) {
+      // An older page the relay rejects (one over the read budget) fails the
+      // same way every time: keep the pages read, which decide what they can.
+      if (readErrorKind(error) !== "invalid-response") throw error;
+      return [...rows];
+    }
   }
   let resolving = false;
   async function resolveConversations() {
@@ -2590,8 +2601,36 @@ export function createUnread({
                 )
               : Promise.resolve([]),
           ]);
-        } catch {
+        } catch (error) {
           if (closed) return;
+          // A batch the relay rejected three times fails the same way again:
+          // settle its lookups undecided, so they claim nothing, and stop
+          // asking. An unavailable relay keeps its lookups pending.
+          if (
+            generation === epoch &&
+            readErrorKind(error) === "invalid-response"
+          ) {
+            const settled = chunk.filter(([key]) => {
+              const count = (rejected.get(key) ?? 0) + 1;
+              rejected.set(key, count);
+              return count >= 3;
+            });
+            for (const [key, item] of settled) {
+              rejected.delete(key);
+              remember(key, {
+                channelId: item.channelId,
+                done: true,
+                evidence: undefined,
+                more: false,
+              });
+            }
+            if (settled.length) {
+              indexed = false;
+              publish(new Set([channelId]), true);
+              for (const listener of [...membershipListeners]) listener();
+              if (settled.length === chunk.length) continue;
+            }
+          }
           requeue();
           // A reset retires its requests; that is not a relay failure.
           if (generation !== epoch) continue;
@@ -2605,6 +2644,7 @@ export function createUnread({
           return;
         }
         failures = 0;
+        for (const [key] of chunk) rejected.delete(key);
         if (closed) return;
         if (generation !== epoch) {
           requeue();

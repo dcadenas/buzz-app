@@ -1,5 +1,6 @@
 import { verifiedSymbol } from "nostr-tools";
-import { afterEach, assert, expect, it, vi } from "vitest";
+import { afterEach, assert, expect, it, onTestFinished, vi } from "vitest";
+import { ReadError } from "./errors";
 import type { ChannelQueries } from "./contracts";
 import { eventVisibility } from "./event-access";
 import type { ReadFilter, RelayEvent } from "./events";
@@ -425,6 +426,78 @@ it("parents under one root page the viewer's replies once, past their agent-audi
   });
   // One thread pages back for all twenty parents: the newest page holds only
   // automation, the next reaches the typed reply.
+  expect(
+    reader.read.mock.calls.filter(([[filter]]) => filter?.authors),
+  ).toHaveLength(2);
+});
+
+it("a lookup the relay rejects the same way each time settles undecided instead of retrying forever", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { owner, store, reader } = await setup();
+  const root = event(peer, 9, 10, []);
+  const answer = reply(peer, 700, root);
+  store.push(root, ...flood(499, 100));
+  // The viewer's replies in this thread are too large for one read.
+  const read = reader.read.getMockImplementation();
+  assert(read);
+  reader.read.mockImplementation(async (filters) => {
+    if (filters[0]?.authors)
+      throw new ReadError(
+        "invalid-response",
+        "Relay response exceeds the read budget",
+      );
+    return read(filters);
+  });
+  owner.accept([answer]);
+  const attention = () => owner.capability.attention("c0", answer.id);
+  expect(attention().pending).toBe(true);
+  const replies = () =>
+    reader.read.mock.calls.filter(([[filter]]) => filter?.authors).length;
+  await vi.waitFor(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(attention().pending).toBeUndefined();
+  });
+  // Undecided claims nothing, and the relay is not asked again.
+  expect(attention().unread).toBe(false);
+  const asked = replies();
+  expect(asked).toBe(3);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(replies()).toBe(asked);
+});
+
+it("an older page the relay rejects keeps the pages read before it", async () => {
+  const { owner, store, reader } = await setup();
+  const root = event(peer, 9, 10, []);
+  const inThread = (pubkey: string, time: number, parent: RelayEvent) =>
+    event(pubkey, 9, time, [
+      ["e", root.id, "", "root"],
+      ["e", parent.id, "", "reply"],
+    ]);
+  const parent = inThread(peer, 20, root);
+  const automation = Array.from({ length: 500 }, (_, i) => ({
+    ...inThread(viewer, 100 + i, root),
+    tags: [...inThread(viewer, 100 + i, root).tags, ["audience", "agents"]],
+  }));
+  store.push(root, parent, ...automation);
+  const read = reader.read.getMockImplementation();
+  assert(read);
+  reader.read.mockImplementation(async (filters) => {
+    if (filters[0]?.authors && filters[0].until !== undefined)
+      throw new ReadError(
+        "invalid-response",
+        "Relay response exceeds the read budget",
+      );
+    return read(filters);
+  });
+  const sibling = inThread(peer, 800, parent);
+  owner.accept([sibling]);
+  const attention = () => owner.capability.attention("c0", sibling.id);
+  await vi.waitFor(() => expect(attention().pending).toBeUndefined());
+  // Only automation was read, so the thread is not the viewer's.
+  expect(attention().unread).toBe(false);
   expect(
     reader.read.mock.calls.filter(([[filter]]) => filter?.authors),
   ).toHaveLength(2);
