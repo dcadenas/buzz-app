@@ -3,6 +3,7 @@ import { useRelayConnection } from "../../features/relay/react";
 import type { RelayData } from "../../features/relay/service";
 import { CountBadge } from "../../shared/design-system/ui/CountBadge";
 import { activityCount } from "../../features/relay/inbox";
+import { useAgentUpdatesPreference } from "../../features/relay/agent-updates-preference";
 import { useActivityMutes } from "./useActivityMutes";
 
 /** Sidebar count of unread Activity conversations, the total the hover card
@@ -16,6 +17,10 @@ export function InboxBadge({ relay }: { relay: RelayData }) {
     unread.inbox,
     unread.inbox,
   );
-  const count = connection.status === "ready" ? activityCount(inbox, muted) : 0;
+  const foldAgentUpdates = useAgentUpdatesPreference().enabled;
+  const count =
+    connection.status === "ready"
+      ? activityCount(inbox, muted, undefined, foldAgentUpdates)
+      : 0;
   return <CountBadge count={count} label={`${count} unread`} />;
 }

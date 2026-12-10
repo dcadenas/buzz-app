@@ -7263,6 +7263,89 @@ it("agent-audience messages never count, earn attention, list in Inbox or activi
   expect(unread.inbox().items).toHaveLength(1);
 });
 
+it("the viewer's own agent-audience posts never make a thread theirs, unlike a typed reply or a follow", async () => {
+  const stored = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => stored.set(key, value),
+  });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const h = setup();
+  h.grant("room");
+  const unread = h.session.unread;
+  const quiet = [["audience", "agents"]];
+  const reply = (
+    author: typeof h.alice,
+    root: RelayEvent,
+    content: string,
+    time: number,
+    tags: string[][] = [],
+  ) =>
+    message(author, "room", content, time, [
+      ["e", root.id, "", "reply"],
+      ...tags,
+    ]);
+  // An app posts automation with the viewer's key: a relayed message in a
+  // worker's thread, and a notice the worker answers.
+  const brief = message(h.alice, "room", "Brief for the worker", 11);
+  const relayed = reply(h.viewer, brief, "Relayed from the lead", 12, [
+    ["p", h.alice.pubkey],
+    ...quiet,
+  ]);
+  const answer = reply(h.alice, brief, "Got it, working on it", 13);
+  const notice = message(h.viewer, "room", "Dispatched a task", 14, quiet);
+  const pickup = reply(h.alice, notice, "Picked it up", 15);
+  // The same automation that only a relay lookup finds: the viewer's reply,
+  // and a root the window doesn't hold.
+  const elsewhere = message(h.alice, "room", "Another brief", 16);
+  const hiddenRelay = reply(h.viewer, elsewhere, "Relayed", 17, quiet);
+  const hiddenNotice = message(h.viewer, "room", "Started a task", 18, quiet);
+  const lookups = vi.fn();
+  h.query.mockImplementation(async (filters) => {
+    const filter = filters[0];
+    if (filter?.authors?.includes(h.viewer.pubkey)) {
+      lookups();
+      return [hiddenRelay];
+    }
+    return filter?.ids?.includes(hiddenNotice.id) ? [hiddenNotice] : [];
+  });
+  h.emit([
+    brief,
+    relayed,
+    answer,
+    notice,
+    pickup,
+    elsewhere,
+    reply(h.alice, elsewhere, "Working", 19),
+    reply(h.alice, hiddenNotice, "On it", 20),
+  ]);
+  // Listing Activity asks the relay about threads the window can't decide.
+  unread.inbox();
+  await vi.waitFor(() => expect(lookups).toHaveBeenCalled());
+  await flush();
+  expect(unread.inbox().items).toEqual([]);
+  expect(h.snapshot().attentionCount).toBe(0);
+  expect(unread.following("room", brief.id)).toBe(false);
+  expect(unread.following("room", notice.id)).toBe(false);
+  // A reply the viewer typed makes the thread theirs as before.
+  h.emit([
+    reply(h.viewer, brief, "Please also run the tests", 21),
+    reply(h.alice, brief, "Tests pass", 22),
+  ]);
+  expect(unread.following("room", brief.id)).toBe(true);
+  expect(unread.inbox().items).toMatchObject([
+    { rootId: brief.id, preview: "Tests pass" },
+  ]);
+  // So does an explicit follow.
+  await unread.follow("room", notice.id, true);
+  expect(unread.inbox().items.map((item) => item.rootId)).toEqual([
+    brief.id,
+    notice.id,
+  ]);
+});
+
 it("catch-up applies to agent-audience rows, and unread intent cannot make them unread", async () => {
   const h = setup();
   h.grant("room");

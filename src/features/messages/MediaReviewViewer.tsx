@@ -667,6 +667,8 @@ function ReviewComments({
     replies,
     session.agentActivity,
     agentPubkeys,
+    undefined,
+    session.viewer,
   );
   const stableActivity = useStableRowActivity();
   const comments = useRef<HTMLElement>(null);

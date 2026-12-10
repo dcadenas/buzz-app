@@ -6,6 +6,10 @@ import { Button } from "../shared/design-system/ui/Button";
 import { PreferenceRow } from "../shared/design-system/ui/PreferenceRow";
 import { Select } from "../shared/design-system/ui/Select";
 import { UnreadIndicatorSettings } from "./UnreadIndicatorSettings";
+import {
+  setAgentUpdatesPreference,
+  useAgentUpdatesPreference,
+} from "../features/relay/agent-updates-preference";
 import { usePermissionCheck } from "./usePermissionCheck";
 import {
   useCallback,
@@ -96,6 +100,7 @@ export function NotificationSettings({
     notifications.snapshot,
   );
   const { preferences, permission } = state;
+  const agentUpdates = useAgentUpdatesPreference();
   // Only a read: the one automatic system prompt belongs to entering the app
   // and to a window focus, never to this button.
   const [checking, checkPermission] = usePermissionCheck(() =>
@@ -297,10 +302,35 @@ export function NotificationSettings({
             )}
           </SettingsGroup>
         </section>
+        <section aria-labelledby="notification-activity-title">
+          <InlineHeader id="notification-activity-title" title="Activity" />
+          <SettingsGroup>
+            <SwitchPreferenceRow
+              label="Fold agent-only updates in Activity"
+              description="Threads where only agents posted since you read them, without mentioning you, share one Agent updates row. They stay unread but don’t count toward the Activity badge."
+              checked={agentUpdates.enabled}
+              onCheckedChange={setAgentUpdatesPreference}
+            />
+          </SettingsGroup>
+        </section>
         <UnreadIndicatorSettings
           indicator={notifications.indicator}
           active={active}
         />
+        {active && agentUpdates.unsaved && (
+          <ToastNotice
+            title="Activity preference wasn’t saved"
+            description="This choice is active, but could not be saved on this device. Try again."
+          >
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setAgentUpdatesPreference(agentUpdates.enabled)}
+            >
+              Retry saving Activity preference
+            </Button>
+          </ToastNotice>
+        )}
         {active && state.preferencesError && (
           <ToastNotice
             title="Notification choices weren’t saved"

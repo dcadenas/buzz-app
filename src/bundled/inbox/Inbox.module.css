@@ -176,3 +176,25 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The Agent updates row's thread count, with the caret that says it opens
+   in place. */
+.agentUpdatesSource {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.agentUpdatesCaret {
+  transition: transform 160ms ease-out;
+}
+
+.agentUpdatesCaret[data-expanded] {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agentUpdatesCaret {
+    transition: none;
+  }
+}

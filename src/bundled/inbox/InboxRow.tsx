@@ -20,7 +20,12 @@ import { workflowLabel } from "../../features/relay/workflow-attribution";
 import { messagePreview } from "../../features/notifications/content";
 import { ByteLru } from "../../features/relay/budget";
 import { avatarMedia } from "../../shared/avatar-source";
-import { LightningIcon, SmileyIcon } from "../../shared/design-system/icons";
+import {
+  CaretDownIcon,
+  LightningIcon,
+  RobotIcon,
+  SmileyIcon,
+} from "../../shared/design-system/icons";
 import { Avatar } from "../../shared/design-system/ui/Avatar";
 import { AvatarStack } from "../../shared/design-system/ui/AvatarStack";
 import { NavigationItem } from "../../shared/design-system/ui/NavigationItem";
@@ -472,4 +477,123 @@ function ActivityReactionGlyph({
       />
     );
   return <span aria-hidden="true">{reaction.content} </span>;
+}
+
+/** The senders of agent updates, newest row first, each once, with the
+ * channel that names them. */
+function agentUpdateSenders(items: readonly InboxItem[]) {
+  const senders = new Map<string, { sender: InboxSender; channelId: string }>();
+  for (const item of items)
+    for (const sender of [item, ...(item.moreUnread?.senders ?? [])])
+      if (!senders.has(senderKey(sender)))
+        senders.set(senderKey(sender), {
+          sender: {
+            authorId: sender.authorId,
+            workflowOwnerId: sender.workflowOwnerId,
+          },
+          channelId: item.channelId,
+        });
+  return [...senders.values()];
+}
+
+/** Profiles the Agent updates row names, as `rowProfileIds` for one row. */
+export const agentUpdateProfileIds = (items: readonly InboxItem[]) =>
+  agentUpdateSenders(items)
+    .slice(0, SUMMARY_PEOPLE)
+    .map(({ sender }) => sender.workflowOwnerId ?? sender.authorId);
+
+/** Activity's one row for its agent updates (`InboxItem.agentUpdate`): it
+ * names the agents and opens in place to list their threads. */
+export function AgentUpdatesRowButton({
+  items,
+  channels,
+  profiles,
+  resolveName,
+  session,
+  expanded,
+  ...props
+}: {
+  /** The folded rows, newest first. */
+  items: readonly InboxItem[];
+  channels: readonly ChannelSummary[];
+  profiles: ReadonlyMap<string, Profile>;
+  resolveName: ResolveName;
+  session: RelaySession;
+  expanded: boolean;
+} & Omit<
+  ComponentProps<typeof NavigationItem>,
+  "icon" | "label" | "trailing" | "aria-label" | "aria-expanded"
+>) {
+  const newest = items[0];
+  const senders = agentUpdateSenders(items).map(({ sender, channelId }) => ({
+    key: senderKey(sender),
+    workflow: !!sender.workflowOwnerId,
+    ...senderName(
+      sender,
+      channels.find((channel) => channel.id === channelId),
+      profiles,
+      resolveName,
+    ),
+  }));
+  const named = senders.slice(0, SUMMARY_PEOPLE).map((sender) => sender.name);
+  const rest = senders.length - named.length;
+  if (rest) named.push(`${rest} ${rest === 1 ? "other" : "others"}`);
+  const threads = `${items.length} ${items.length === 1 ? "thread" : "threads"}`;
+  return (
+    <MessageListRow
+      {...props}
+      aria-label={`${threads} with agent updates`}
+      aria-expanded={expanded}
+      avatar={
+        <Avatar
+          size="fill"
+          alt=""
+          shape="squircle"
+          fallback="Agent updates"
+          fallbackContent={<RobotIcon size={20} />}
+        />
+      }
+      avatarBadge={
+        <AvatarStack
+          size="badge"
+          max={SUMMARY_PEOPLE}
+          items={senders
+            .slice(0, SUMMARY_PEOPLE)
+            .reverse()
+            .map(({ key, name, profile, workflow }) => ({
+              id: key,
+              name,
+              src: workflow
+                ? undefined
+                : avatarMedia(profile?.picture, session.media),
+              ...(workflow && {
+                fallbackContent: <LightningIcon size={9} />,
+              }),
+              shape: "squircle" as const,
+            }))}
+        />
+      }
+      sender="Agent updates"
+      source={
+        <span className={styles.agentUpdatesSource}>
+          {threads}
+          <CaretDownIcon
+            size={14}
+            aria-hidden="true"
+            className={styles.agentUpdatesCaret}
+            data-expanded={expanded || undefined}
+          />
+        </span>
+      }
+      time={
+        newest && (
+          <time dateTime={new Date(newest.createdAt * 1000).toISOString()}>
+            {relativeTimestamp(newest.createdAt)}
+          </time>
+        )
+      }
+      unread
+      preview={`${new Intl.ListFormat(undefined, { type: "conjunction" }).format(named)} posted updates. None of them mention you.`}
+    />
+  );
 }

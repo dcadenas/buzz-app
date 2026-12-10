@@ -48,6 +48,7 @@ import { withMentionedIds } from "../../features/messages/PreviewText";
 import { activityConversation, useActivityMutes } from "./useActivityMutes";
 import { inboxTarget } from "./route";
 import type { InboxItem } from "../../features/relay/inbox";
+import { useAgentUpdatesPreference } from "../../features/relay/agent-updates-preference";
 import listRowStyles from "../../features/messages/MessageListRow.module.css";
 import styles from "./InboxPreview.module.css";
 
@@ -120,6 +121,7 @@ function InboxPreviewCard({
 }) {
   const list = useChannelRoster(session.channels);
   const muted = useActivityMutes(session);
+  const foldAgentUpdates = useAgentUpdatesPreference().enabled;
   const inbox = useSyncExternalStore(
     session.unread.subscribeInbox,
     session.unread.inbox,
@@ -169,10 +171,18 @@ function InboxPreviewCard({
   }, [session, list.status, list.asOf, refreshAfterRoster]);
   const channelOf = (channelId: string) =>
     list.channels.find((channel) => channel.id === channelId);
-  const recent = inbox.items
+  const shown = inbox.items
     .map((item) => activityConversation(item, muted))
     .filter((item) => item !== undefined)
     .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+  // Agent updates fold on the Activity page; the card names how many, as the
+  // badge leaves them out.
+  const agentUpdates = foldAgentUpdates
+    ? shown.filter((item) => item.agentUpdate)
+    : [];
+  const recent = agentUpdates.length
+    ? shown.filter((item) => !item.agentUpdate)
+    : shown;
   const unread = recent.filter(hasUnread);
   const rows = [
     ...(unreadOnly ? unread : recent).map((item) => ({
@@ -342,14 +352,18 @@ function InboxPreviewCard({
     mentions && `${mentions} ${mentions === 1 ? "mention" : "mentions"}`,
     threads && `${threads} ${threads === 1 ? "thread" : "threads"}`,
     dms && `${dms} ${dms === 1 ? "DM" : "DMs"}`,
+    agentUpdates.length &&
+      `${agentUpdates.length} ${agentUpdates.length === 1 ? "agent update" : "agent updates"}`,
   ].filter(Boolean);
   const summary = loading
     ? "Checking recent activity…"
     : unread.length
       ? [`${unread.length} unread`, ...kinds].join(" · ")
-      : checked
-        ? "Nothing unread"
-        : undefined;
+      : agentUpdates.length
+        ? kinds.join(" · ")
+        : checked
+          ? "Nothing unread"
+          : undefined;
   const open = (row: (typeof rows)[number]) => {
     const item =
       row.kind === "reaction"

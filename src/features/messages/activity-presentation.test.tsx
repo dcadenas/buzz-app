@@ -54,6 +54,46 @@ it("presents nothing until a row belongs to an agent, then follows it", () => {
   expect(working.byRow.get("update")?.container).toBe("standalone");
 });
 
+it("keeps the viewer's typed messages requests beside automation posted with the viewer's key", () => {
+  const row = (
+    id: string,
+    authorId: string,
+    createdAt: number,
+    audience = "everyone",
+  ) =>
+    ({
+      id,
+      channelId: "channel",
+      authorId,
+      audience,
+      content: id,
+      createdAt,
+      mentions: [],
+      participants: [],
+      attachments: [],
+      reactions: [],
+      replyCount: 0,
+    }) as unknown as ChannelMessage;
+  // An app relayed a message to the agent with the viewer's key; then the
+  // viewer typed a request, and the agent answered it.
+  const rows = [
+    row("relayed", "viewer", 1, "agents"),
+    row("typed", "viewer", 2),
+    row("answer", agent, 3),
+  ];
+  const presentation = activityPresentation(
+    rows,
+    undefined,
+    new Set([agent]),
+    undefined,
+    undefined,
+    rows,
+    "viewer",
+  );
+  expect(presentation.repliedAgents.get("typed")).toEqual([agent]);
+  expect(presentation.representedAgents.get("typed")).toEqual([agent]);
+});
+
 it("keeps row activity props identical while each projection's values are equal", () => {
   const { result } = renderHook(() => useStableRowActivity());
   const row = (active: boolean): ActivityRowPresentation => ({

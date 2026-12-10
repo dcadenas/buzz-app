@@ -2,6 +2,10 @@ import type { Communities } from "../communities/service";
 import type { RelaySession } from "../relay/session";
 import { communityDestination } from "../communities/destination";
 import { activityCount } from "../relay/inbox";
+import {
+  agentUpdatesPreference,
+  subscribeAgentUpdatesPreference,
+} from "../relay/agent-updates-preference";
 import { observeCommunityUnread, type UnreadGates } from "./community-unread";
 
 /** Notification gates: only conversations they allow light the indicator. */
@@ -33,6 +37,7 @@ function observeCommunityActivity(
               scope,
               channelId,
             })),
+        agentUpdatesPreference(),
       ),
     );
   };
@@ -49,6 +54,7 @@ function observeCommunityActivity(
       changed();
     }),
     gates?.subscribe(changed) ?? (() => {}),
+    subscribeAgentUpdatesPreference(changed),
   ];
   changed();
   return () => {

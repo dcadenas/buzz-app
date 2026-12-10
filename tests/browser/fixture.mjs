@@ -106,6 +106,9 @@ export const test = base.extend({
   // Pending NIP-SL scheduled messages the viewer has in channels[0].
   scheduledSends: [0, { option: true }],
   threadUnread: [false, { option: true }],
+  // Viewer threads in alpha where only the viewer's verified agents replied,
+  // beside one a person answered and one an agent asks the viewer in.
+  agentUpdates: [false, { option: true }],
   presenceThreadAuthors: [0, { option: true }],
   threadUnreadMentions: [false, { option: true }],
   threadUnreadJoined: [false, { option: true }],
@@ -223,6 +226,7 @@ export const test = base.extend({
       readState,
       scheduledSends,
       threadUnread,
+      agentUpdates,
       presenceThreadAuthors,
       threadUnreadMentions,
       threadUnreadJoined,
@@ -757,6 +761,67 @@ export const test = base.extend({
       : undefined;
     if (ownerAgentMessage)
       histories.get("primary/alpha").push(ownerAgentMessage);
+    if (agentUpdates) {
+      // Each served profile names its key; agents carry the viewer's signed
+      // ownership proof, so their owner is verified.
+      const identity = (name, agent) => {
+        const key = generateSecretKey();
+        const pubkey = getPublicKey(key);
+        const delegation = createHash("sha256")
+          .update(`nostr:agent-auth:${pubkey}:`)
+          .digest();
+        servedProfiles.set(
+          pubkey,
+          sign(
+            0,
+            agent
+              ? [
+                  [
+                    "auth",
+                    viewer,
+                    "",
+                    bytesToHex(schnorr.sign(delegation, userKey)),
+                  ],
+                ]
+              : [],
+            JSON.stringify({ name, ...(agent ? { is_agent: true } : {}) }),
+            key,
+          ),
+        );
+        return key;
+      };
+      const zoord = identity("Zoord", true);
+      const zypo = identity("Zypo", true);
+      const dana = identity("Dana", false);
+      const history = histories.get("primary/alpha");
+      const start = Math.max(...history.map((event) => event.created_at)) + 1;
+      const thread = (text, at, replies) => {
+        const root = sign(9, [["h", "alpha"]], text, userKey, start + at);
+        history.push(
+          root,
+          ...replies.map(([key, reply, tags = []], index) =>
+            sign(
+              9,
+              [["h", "alpha"], ["e", root.id, "", "reply"], ...tags],
+              reply,
+              key,
+              start + at + 1 + index,
+            ),
+          ),
+        );
+      };
+      thread("Can you check the build?", 0, [
+        [zoord, "Looking into the build"],
+        [zypo, "The build is green again"],
+      ]);
+      thread("Can you update the docs?", 10, [[zoord, "The docs are updated"]]);
+      thread("Which branch should the fix go to?", 20, [
+        [zypo, "Which branch do you want?", [["p", viewer]]],
+      ]);
+      thread("Thoughts on the release plan?", 30, [
+        [dana, "The release plan looks good to me"],
+      ]);
+    }
     const historyDurationMs = performance.now() - historyStarted;
     for (const community of ["primary", "secondary"])
       for (const id of [...dmIds, ...lifecycleRows.map((row) => row.id)])

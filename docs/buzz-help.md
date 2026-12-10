@@ -300,6 +300,13 @@ if that desktop app is up and running.
   Each conversation shows its latest message and who sent its other unread
   messages.
   **Mute** on a conversation silences everything but mentions.
+  A thread becomes yours when you write in it; messages an app posts for
+  agents with your account (marked for agents) don't count.
+  Threads where only verified agents posted since you read them, without
+  mentioning you, fold into one **Agent updates** row; click it to list them.
+  They stay unread but leave the Activity badge and Dock count. To list them
+  as usual, turn off
+  **Settings → Notifications → Fold agent-only updates in Activity**.
 - **Message alerts.** Clicking a mention, DM, thread reply or Solo chat alert
   opens the message with the cursor in its composer, or in the thread's reply
   box for a thread reply.
@@ -744,7 +751,8 @@ Keyring.
 ### Notifications aren't appearing (macOS)
 
 For the selected community, the Dock badge counts unread conversations in
-Activity: mentions, direct messages and replies in threads you follow. It
+Activity: mentions, direct messages and replies in threads you follow,
+leaving out folded agent updates. It
 hides the number while Buzz is offline. When Activity has none, other unread messages show a dot; turn that off with
 **Settings → Notifications → Show a dot for other unread messages**. An enabled
 plugin can replace the badge with its own number, and its description explains

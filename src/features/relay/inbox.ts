@@ -50,6 +50,11 @@ export type InboxItem = Readonly<{
   thread: boolean;
   unreadCount: number;
   manual: boolean;
+  /** Every unread message is from a workflow or an agent with a verified
+   * owner and none mentions the viewer, in a channel thread (never a DM or
+   * Solo chat) the viewer didn't mark unread: Activity can fold it into its
+   * Agent updates row and leave it out of its count. */
+  agentUpdate?: true;
   /** A session's top-level timeline row: its explicit read is one
    * `markTimelineRead` over `messageIds`, and `readThrough` is empty. */
   timeline?: true;
@@ -71,15 +76,23 @@ export function activityConversation(
     : item.mention;
 }
 
-/** How many conversations Activity counts as unread, with `muted` applied. */
+/** How many conversations Activity counts as unread, with `muted` applied.
+ * With `foldAgentUpdates`, agent updates fold out of the count: they stay
+ * unread, under Activity's Agent updates row. */
 export function activityCount(
   inbox: InboxSnapshot,
   muted: ReadonlySet<string>,
   allows: (channelId: string) => boolean = () => true,
+  foldAgentUpdates = false,
 ) {
   return inbox.items.filter((item) => {
     const visible = activityConversation(item, muted);
-    return !!visible && hasUnread(visible) && allows(item.channelId);
+    return (
+      !!visible &&
+      hasUnread(visible) &&
+      !(foldAgentUpdates && visible.agentUpdate) &&
+      allows(item.channelId)
+    );
   }).length;
 }
 

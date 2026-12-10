@@ -20,6 +20,8 @@ import {
 } from "./testing";
 import { DiscoveryState } from "./discovery";
 import { createUnread } from "./unread";
+import { activityCount } from "./inbox";
+import type { RelayEvent } from "./events";
 
 const owners: ReturnType<typeof createUnread>[] = [];
 afterEach(() => {
@@ -264,6 +266,63 @@ it("keeps folded rows through a profile change that leaves owners alone", async 
   notify();
   await h.reads.markLocalUnread("c0", () => true);
   expect(owner).toHaveBeenCalledTimes(1);
+});
+
+it("makes an Activity thread an agent update while only verified agents replied without a mention, and folds it out of the count", async () => {
+  const first = keypair(),
+    second = keypair(),
+    person = keypair();
+  const verified = new Map<string, string>();
+  let notify = () => {};
+  const profiles = {
+    snapshot: () => new Map(),
+    subscribe(listener: () => void) {
+      notify = listener;
+      return () => {};
+    },
+    ensure: async () => {},
+    owner: (pubkey: string) => verified.get(pubkey),
+  } satisfies ProfileQueries;
+  const h = await setup(1, profiles);
+  const thread = (content: string, time: number) => {
+    const root = message(h.viewer, "c0", content, time);
+    return {
+      root,
+      reply: (author: Key, text: string, at: number, tags: string[][] = []) =>
+        message(author, "c0", text, at, [["e", root.id, "", "reply"], ...tags]),
+    };
+  };
+  const build = thread("Can you check the build?", 12);
+  const docs = thread("Can you update the docs?", 13);
+  h.owner.accept([
+    build.root,
+    docs.root,
+    build.reply(first, "Looking into it", 14),
+    build.reply(second, "The build is green", 15),
+    docs.reply(first, "@you which branch?", 16, [["p", h.viewer.pubkey]]),
+  ]);
+  const item = (root: RelayEvent) =>
+    h.unread.inbox().items.find((entry) => entry.rootId === root.id);
+  const count = (fold: boolean) =>
+    activityCount(h.unread.inbox(), new Set(), undefined, fold);
+  expect(count(true)).toBe(2);
+  // Until each owner is verified, its agent counts as a person.
+  verified.set(second.pubkey, h.viewer.pubkey);
+  notify();
+  expect(item(build.root)).not.toHaveProperty("agentUpdate");
+  verified.set(first.pubkey, h.viewer.pubkey);
+  notify();
+  expect(item(build.root)).toMatchObject({ agentUpdate: true, unreadCount: 2 });
+  // A reply that mentions the viewer is never an agent update.
+  expect(item(docs.root)).not.toHaveProperty("agentUpdate");
+  // Folded, it stays unread but leaves the count.
+  expect(count(true)).toBe(1);
+  expect(count(false)).toBe(2);
+  // A person's reply brings it back.
+  h.owner.accept([build.reply(person, "Thanks, merging", 17)]);
+  expect(item(build.root)).toMatchObject({ unreadCount: 3 });
+  expect(item(build.root)).not.toHaveProperty("agentUpdate");
+  expect(count(true)).toBe(2);
 });
 
 it("keeps read-state and freshness invalidation global", async () => {
