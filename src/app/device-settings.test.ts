@@ -58,7 +58,7 @@ it("offers appearance, clock, names and the message and agent preferences, and n
     { key: "conversations.convert_emoticons", value: true, saved: true },
     { key: "agents.remember_mentioned", value: true, saved: true },
     { key: "search.unread_first", value: true, saved: true },
-    { key: "activity.fold_agent_updates", value: true, saved: true },
+    { key: "activity.fold_agent_updates", value: false, saved: true },
   ]);
   appearance.dispose();
 });

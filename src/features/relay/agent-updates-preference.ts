@@ -6,14 +6,14 @@ const changedEvent = "buzz-activity-fold-agent-updates-changed";
 let unsavedPreference: boolean | undefined;
 
 /** Device-local choice to fold agent updates (`InboxItem.agentUpdate`) into
- * one Activity row that the Activity badge and the Dock leave out. On unless
- * turned off. */
+ * one Activity row that the Activity badge and the Dock leave out. Off unless
+ * turned on. */
 export function agentUpdatesPreference(): boolean {
   if (unsavedPreference !== undefined) return unsavedPreference;
   try {
-    return localStorage.getItem(preferenceKey) !== "off";
+    return localStorage.getItem(preferenceKey) === "on";
   } catch {
-    return true;
+    return false;
   }
 }
 export function subscribeAgentUpdatesPreference(listener: () => void) {

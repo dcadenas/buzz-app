@@ -302,11 +302,10 @@ if that desktop app is up and running.
   **Mute** on a conversation silences everything but mentions.
   A thread becomes yours when you write in it; messages an app posts for
   agents with your account (marked for agents) don't count.
-  Threads where only verified agents posted since you read them, without
-  mentioning you, fold into one **Agent updates** row; click it to list them.
-  They stay unread but leave the Activity badge and Dock count. To list them
-  as usual, turn off
-  **Settings → Notifications → Fold agent-only updates in Activity**.
+  Turn on **Settings → Notifications → Fold agent-only updates in Activity**
+  to fold threads where only verified agents posted since you read them,
+  without mentioning you, into one **Agent updates** row; click it to list
+  them. They stay unread but leave the Activity badge and Dock count.
 - **Message alerts.** Clicking a mention, DM, thread reply or Solo chat alert
   opens the message with the cursor in its composer, or in the thread's reply
   box for a thread reply.

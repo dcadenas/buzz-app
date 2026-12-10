@@ -14,9 +14,10 @@ test.use({
   historyCounts: { alpha: 1, beta: 1 },
 });
 
-// Threads only the viewer's verified agents answered, without a mention, fold
-// into one Agent updates row that opens in place and leaves the badge.
-test("agent updates fold into one row that opens in place, until the setting is off", async ({
+// Off by default. Once on, threads only the viewer's verified agents answered,
+// without a mention, fold into one Agent updates row that opens in place and
+// leaves the badge.
+test("agent updates fold into one row that opens in place while the setting is on", async ({
   page,
   app,
 }) => {
@@ -31,6 +32,27 @@ test("agent updates fold into one row that opens in place, until the setting is 
     name: "2 threads with agent updates",
     exact: true,
   });
+  // Off by default: every thread lists as its own row and counts.
+  await expect(rows).toHaveText([
+    /Dana/,
+    /Zypo.*Which branch/,
+    /Zoord.*The docs are updated/,
+    /Zypo.*The build is green again/,
+  ]);
+  await expect(fold).toHaveCount(0);
+  await expect(activityRow(page)).toHaveAccessibleName("Activity 4 unread");
+  const toggleFold = async (on) => {
+    await openSettings(page);
+    await selectSettingsSection(page, "Notifications");
+    const setting = page.getByRole("switch", {
+      name: "Fold agent-only updates in Activity",
+    });
+    await expect(setting).toBeChecked({ checked: !on });
+    await setting.click();
+    await expect(setting).toBeChecked({ checked: on });
+    await closeSettings(page);
+  };
+  await toggleFold(true);
   // A person's reply and an agent's question stay listed; the two agent-only
   // threads share one row where the newer of them sorts.
   await expect(rows).toHaveText([
@@ -86,16 +108,8 @@ test("agent updates fold into one row that opens in place, until the setting is 
   await expect(rows).toHaveText([/Dana/, /Agent updates/]);
   await inbox.getByRole("switch", { name: "Unread", exact: true }).click();
 
-  await openSettings(page);
-  await selectSettingsSection(page, "Notifications");
-  const setting = page.getByRole("switch", {
-    name: "Fold agent-only updates in Activity",
-  });
-  await expect(setting).toBeChecked();
-  await setting.click();
-  await expect(setting).not.toBeChecked();
-  await closeSettings(page);
-  // Off, every thread lists as its own row and counts again.
+  await toggleFold(false);
+  // Off again, every thread lists as its own row and counts again.
   await expect(fold).toHaveCount(0);
   await expect(rows).toHaveText([
     /Dana/,
