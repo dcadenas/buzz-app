@@ -61,7 +61,7 @@ export function applyApps(
 ) {
   // Cordis wraps service functions on access; keep React's component identity.
   const View = ctx.browser.View;
-  const AppView = ({ target }: PanelProps) => {
+  const AppView = ({ target, openRequest }: PanelProps) => {
     const state = useSyncExternalStore(
       session.subscribe,
       session.snapshot,
@@ -74,6 +74,7 @@ export function applyApps(
         url: target,
         storage: "builderlab-apps",
         label: appName(target),
+        openRequest,
       });
     if (state.status !== "signed-in")
       return createElement(
@@ -92,6 +93,7 @@ export function applyApps(
       canResumeUrl: viewerAppDomain() ? isViewerTarget : undefined,
       label: appName(target),
       openSignIn,
+      openRequest,
     });
   };
   ctx.panels.register({
