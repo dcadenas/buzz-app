@@ -1,4 +1,4 @@
-import { agentAudience } from "./audience";
+import { quiet, quietAudience } from "./audience";
 import type { ChannelLifecycleCapability } from "./channel-lifecycle";
 import type { IncomingListener, LiveListener } from "./incoming";
 
@@ -40,7 +40,7 @@ export function resurfaceHiddenDms(
   const stopIncoming = session.subscribeIncoming((messages) =>
     arrive(
       messages
-        .filter((message) => message.audience !== "agents")
+        .filter((message) => !quiet(message.audience))
         .map((message) => message.channelId),
     ),
   );
@@ -54,7 +54,7 @@ export function resurfaceHiddenDms(
           return id &&
             [9, 40002, 40008].includes(event.kind) &&
             event.pubkey !== viewer &&
-            !agentAudience(event)
+            !quietAudience(event)
             ? [id]
             : [];
         }),

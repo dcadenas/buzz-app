@@ -1,3 +1,4 @@
+import { quiet } from "../relay/audience";
 import { viewerMember } from "../relay/membership";
 import {
   BellMinusIcon,
@@ -216,7 +217,7 @@ export function useMessageKeyActions(session: RelaySession) {
  * they have no read state. A workflow you own posts as you but isn't you, so
  * its output keeps read state like anyone else's. */
 const readable = (row: ChannelMessage, session: RelaySession) =>
-  row.audience !== "agents" &&
+  !quiet(row.audience) &&
   (row.authorId !== session.viewer || !!row.workflowOwnerId);
 
 /** A failed or unconfirmed send is still this device's outbox intent. */

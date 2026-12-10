@@ -54,7 +54,7 @@ it("presents nothing until a row belongs to an agent, then follows it", () => {
   expect(working.byRow.get("update")?.container).toBe("standalone");
 });
 
-it("keeps the viewer's typed messages requests beside automation posted with the viewer's key", () => {
+it("keeps the owner's typed messages requests beside automation posted with the owner's key", () => {
   const row = (
     id: string,
     authorId: string,
@@ -74,24 +74,33 @@ it("keeps the viewer's typed messages requests beside automation posted with the
       reactions: [],
       replyCount: 0,
     }) as unknown as ChannelMessage;
-  // An app relayed a message to the agent with the viewer's key; then the
-  // viewer typed a request, and the agent answered it.
-  const rows = [
-    row("relayed", "viewer", 1, "agents"),
-    row("typed", "viewer", 2),
-    row("answer", agent, 3),
-  ];
-  const presentation = activityPresentation(
-    rows,
-    undefined,
-    new Set([agent]),
-    undefined,
-    undefined,
-    rows,
-    "viewer",
-  );
-  expect(presentation.repliedAgents.get("typed")).toEqual([agent]);
-  expect(presentation.representedAgents.get("typed")).toEqual([agent]);
+  // An app relayed a message to the agent with the owner's key; then the
+  // owner typed a request, and the agent answered it.
+  const presented = (audience: string, viewer: string) => {
+    const rows = [
+      row("relayed", "owner", 1, audience),
+      row("typed", "owner", 2),
+      row("answer", agent, 3),
+    ];
+    return activityPresentation(
+      rows,
+      undefined,
+      new Set([agent]),
+      undefined,
+      undefined,
+      rows,
+      viewer,
+    );
+  };
+  for (const viewer of ["owner", "someone else"]) {
+    const presentation = presented("automation", viewer);
+    expect(presentation.repliedAgents.get("typed")).toEqual([agent]);
+    expect(presentation.representedAgents.get("typed")).toEqual([agent]);
+  }
+  // Older apps tag that automation `agents`; the owner still sees requests.
+  expect(presented("agents", "owner").repliedAgents.get("typed")).toEqual([
+    agent,
+  ]);
 });
 
 it("keeps row activity props identical while each projection's values are equal", () => {

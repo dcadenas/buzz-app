@@ -1,3 +1,4 @@
+import { quiet } from "../relay/audience";
 import type { ChannelMessage } from "../relay/contracts";
 
 /** Only consecutive agent-only messages on one local day fold together.
@@ -10,7 +11,7 @@ export function activityRuns(
   let group: ChannelMessage[] | undefined;
   let previous: ChannelMessage | undefined;
   for (const row of rows) {
-    if (row.audience !== "agents" || row.membership) {
+    if (!quiet(row.audience) || row.membership) {
       group = undefined;
     } else {
       if (
@@ -48,7 +49,7 @@ export function relayedRuns(
   for (const row of rows) {
     if (
       !row.relayedFrom?.verified ||
-      row.audience === "agents" ||
+      quiet(row.audience) ||
       row.membership ||
       row.replyCount > 0
     ) {

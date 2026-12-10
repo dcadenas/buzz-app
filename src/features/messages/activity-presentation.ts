@@ -1,3 +1,4 @@
+import { quiet } from "../relay/audience";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ChannelMessage } from "../relay/contracts";
 import { useChannelActivitySubscription } from "../agents/use-channel-agent-activity";
@@ -76,7 +77,7 @@ function activityStatus(
   const { latest, participants, followingMessage: response, requestId } = group;
   const followedByReply =
     !!response &&
-    response.audience !== "agents" &&
+    !quiet(response.audience) &&
     !response.membership &&
     response.channelId === latest.channelId &&
     response.threadRootId === latest.threadRootId &&
@@ -163,9 +164,7 @@ export function activityPresentation(
   if (
     !rows.some(
       (row) =>
-        row.audience === "agents" ||
-        row.agentEnvelope ||
-        agents?.has(row.authorId),
+        quiet(row.audience) || row.agentEnvelope || agents?.has(row.authorId),
     )
   )
     return {
@@ -200,9 +199,12 @@ export function activityPresentation(
   const representedAgents = new Map<string, string[]>();
   // Each request's latest public reply row per agent.
   const publicReplies = new Map<string, Map<string, string>>();
-  // The viewer is never one: an app can post `audience: agents` automation
-  // with the viewer's key (a relay or a brief), and the viewer's own typed
-  // messages beside it still ask agents for work.
+  // Authors whose loaded rows show them acting as agents. Only the `agents`
+  // audience is evidence; `automation` is an app posting with a person's key
+  // (a relay or a brief), so it is quiet but says nothing about its signer.
+  // The viewer is never one either, as older apps post that automation with
+  // `agents`, and the viewer's own typed messages beside it still ask agents
+  // for work.
   const authorsOf = (list: readonly ChannelMessage[]) =>
     new Set(
       list
@@ -217,7 +219,7 @@ export function activityPresentation(
   const isAgent = (row: ChannelMessage) =>
     activityAuthors.has(row.authorId) || agents?.has(row.authorId);
   const isRequest = (row: ChannelMessage) =>
-    row.audience !== "agents" &&
+    !quiet(row.audience) &&
     !isAgent(row) &&
     !row.membership &&
     !!agents &&
@@ -259,7 +261,7 @@ export function activityPresentation(
       const represented = representedAgents.get(rowRequest) ?? [];
       if (!represented.includes(row.authorId)) represented.push(row.authorId);
       representedAgents.set(rowRequest, represented);
-      if (row.audience !== "agents") {
+      if (!quiet(row.audience)) {
         const replies = publicReplies.get(rowRequest) ?? new Map();
         replies.set(row.authorId, row.id);
         publicReplies.set(rowRequest, replies);
@@ -282,7 +284,7 @@ export function activityPresentation(
     ]);
   const latestUpdates = new Map(
     rows
-      .filter((row) => row.audience === "agents" && !row.membership)
+      .filter((row) => quiet(row.audience) && !row.membership)
       .map((row) => [activityKey(row), row.id]),
   );
   const bubbleAnchors = new Set<string>();
@@ -335,7 +337,7 @@ export function activityPresentation(
     const standalone =
       !anchor ||
       !!anchor.membership ||
-      anchor.audience === "agents" ||
+      quiet(anchor.audience) ||
       anchor.authorId !== first.authorId ||
       anchor.threadRootId !== first.threadRootId ||
       !continuesMessageGroup(anchor, first);
@@ -378,7 +380,7 @@ export function activityPresentation(
       workingUpdate: history
         .filter(
           (row) =>
-            row.audience === "agents" &&
+            quiet(row.audience) &&
             liveParticipants.includes(row.authorId) &&
             working.has(row.authorId),
         )

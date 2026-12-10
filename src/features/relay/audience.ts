@@ -9,25 +9,35 @@ const DETAILS_CACHE_MAX_ENTRY = 200_000;
 /** Only a message's tags decide its audience. */
 type Tagged = Readonly<{ tags: readonly (readonly string[])[] }>;
 
-/** The message's signed `audience` tag names agents: coordination between
- * agents, which people see quietly and are not notified of. Any other value,
- * or none, is for everyone. */
-export const agentAudience = (event: Tagged) =>
-  event.tags.some(([name, value]) => name === "audience" && value === "agents");
+/** A message's signed `audience` value, as the chat shows it. `agents` is
+ * coordination between agents. `automation` is posted by an app with a
+ * person's key (a relay, brief or notice), so it is never evidence that its
+ * signer is an agent. `details` is fuller material for people, read in its
+ * own viewer. Any other value, or none, is for everyone. */
+export type MessageAudience = "agents" | "automation" | "details";
 
-/** The signed `audience` a message is shown with: `agents` is quiet
- * coordination between agents; `details` is fuller material for people, read
- * in its own viewer. Any other value, or none, is for everyone. */
-export const messageAudience = (
-  event: Tagged,
-): "agents" | "details" | undefined =>
-  agentAudience(event)
+const tagged = (event: Tagged, value: string) =>
+  event.tags.some(([name, tag]) => name === "audience" && tag === value);
+
+/** Whether an audience is quiet: people see it without being notified, it
+ * counts as no unread, earns no attention and makes no one follow. Every
+ * reader of the audience asks here, so `agents` and `automation` stay quiet
+ * in the same places. Only `agents` (never this) says who is an agent. */
+export const quiet = (audience: MessageAudience | undefined) =>
+  audience === "agents" || audience === "automation";
+
+/** The signed `audience` a message is shown with; see {@link MessageAudience}. */
+export const messageAudience = (event: Tagged): MessageAudience | undefined =>
+  tagged(event, "agents")
     ? "agents"
-    : event.tags.some(
-          ([name, value]) => name === "audience" && value === "details",
-        )
-      ? "details"
-      : undefined;
+    : tagged(event, "automation")
+      ? "automation"
+      : tagged(event, "details")
+        ? "details"
+        : undefined;
+
+/** The message's signed audience is quiet; see {@link quiet}. */
+export const quietAudience = (event: Tagged) => quiet(messageAudience(event));
 
 /** Whether the chat renders a top-level block where it stands. Link and
  * footnote definitions render nothing there, and raw HTML shows only its

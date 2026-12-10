@@ -52,7 +52,7 @@ it("registers both surfaces under the injecting plugin scope, removes and replac
     apply(ctx) {
       const conversation = ctx.conversation;
       expect(conversation.messageOpenActions).toBe(true);
-      expect(conversation.ownAgentAudiencePosts).toBe(true);
+      expect(conversation.automationAudiencePosts).toBe(true);
       expect(conversation.ui.MembersDialog).toBe(ChannelMembersDialog);
       expect(conversation.ui.GeneralAccess).toBe(ChannelGeneralAccess);
       expect(conversation.ui.DocumentEditor).toBe(DocumentEditor);

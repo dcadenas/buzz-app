@@ -1,4 +1,4 @@
-import { agentAudience } from "./audience";
+import { quietAudience } from "./audience";
 import { isTransientFailure } from "./errors";
 import type { RelayEvent } from "./events";
 
@@ -42,7 +42,7 @@ export function createChannelActivity(
     for (const event of events) {
       if (
         !CHANNEL_ACTIVITY_KINDS.includes(event.kind as never) ||
-        agentAudience(event)
+        quietAudience(event)
       )
         continue;
       const channelId = channelOf(event);
@@ -116,7 +116,7 @@ export function createChannelActivity(
               event.created_at > (refreshed.get(channelId) ?? -1)
             ) {
               refreshed.set(channelId, event.created_at);
-              if (agentAudience(event)) quiet.add(channelId);
+              if (quietAudience(event)) quiet.add(channelId);
               else quiet.delete(channelId);
             }
           }

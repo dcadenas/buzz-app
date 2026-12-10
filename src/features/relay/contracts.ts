@@ -147,10 +147,11 @@ export type ChannelMessage = Readonly<{
   forward?: Readonly<{ snapshot: ForwardSnapshot; note: string }>;
   /** Original kind 40002, regardless of edits; self-declared display evidence, not authority. */
   agentEnvelope?: true;
-  /** Signed `audience` tag of the original event: `agents` is coordination
-   * between agents, shown quietly; `details` is fuller material for people,
-   * read in its own viewer. Absent means everyone; unknown values too. */
-  audience?: "agents" | "details";
+  /** Signed `audience` tag of the original event; see `MessageAudience` in
+   * `audience.ts`. `agents` and `automation` are shown quietly (ask `quiet`),
+   * and only `agents` is evidence of an agent author. Absent means everyone;
+   * unknown values too. */
+  audience?: "agents" | "automation" | "details";
   /** Signed `relayed-from` tag: the signer's claim that this agent wrote the
    * text in another chat. `verified` when the signer is the author and the
    * agent's cryptographically verified owner; only then is it drawn as the agent's. */

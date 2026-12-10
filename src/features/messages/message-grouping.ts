@@ -1,3 +1,4 @@
+import { quiet } from "../relay/audience";
 import type { ChannelMessage } from "../relay/contracts";
 import { calendarDay } from "../../shared/datetime";
 
@@ -24,7 +25,7 @@ export function continuesMessageGroup(
     previous.authorId === current.authorId &&
     // Agent activity stacks under anything; details are for people too, so
     // they stack with the author's messages.
-    (current.audience === "agents" || previous.audience !== "agents") &&
+    (quiet(current.audience) || !quiet(previous.audience)) &&
     current.createdAt >= previous.createdAt &&
     current.createdAt - previous.createdAt <= 5 * 60 &&
     calendarDay(previous.createdAt) === calendarDay(current.createdAt)
@@ -44,7 +45,7 @@ export function publicMessageNeighbor(
   ) {
     const row = rows[next];
     if (!row) continue;
-    if (row.audience !== "agents") return row;
+    if (!quiet(row.audience)) return row;
     if (rows[index] && row.authorId !== rows[index]?.authorId) return undefined;
   }
   return undefined;
@@ -55,7 +56,7 @@ export function publicMessageNeighbor(
  * joined or left sits beside the work it follows; it never pushes a live
  * bubble out of view of the conversation's end. */
 export function latestConversationMessage(rows: readonly ChannelMessage[]) {
-  return newestRow(rows, (row) => row.audience !== "agents" && !row.membership);
+  return newestRow(rows, (row) => !quiet(row.audience) && !row.membership);
 }
 
 /** The newest row passing `test`, without copying every row before it. */

@@ -94,7 +94,7 @@ import type {
   LiveListener,
 } from "./incoming";
 import { objectBody } from "./body";
-import { agentAudience, detailsBrief, messageAudience } from "./audience";
+import { detailsBrief, messageAudience, quiet } from "./audience";
 import type {
   ChannelList,
   ChannelReadOptions,
@@ -4571,6 +4571,7 @@ export function createRelaySession(
             event.kind === 40002 ? objectBody(event.content) : undefined;
           const content =
             typeof body?.content === "string" ? body.content : event.content;
+          const audience = messageAudience(event);
           return [
             Object.freeze({
               channelId: provenance.channelId as string,
@@ -4579,11 +4580,11 @@ export function createRelaySession(
               authorId: event.pubkey,
               workflowOwnerId: workflowOwner(event, transport.archiveAuthority),
               // A notification shows no more of details than the chat does.
-              previewContent: (messageAudience(event) === "details"
+              previewContent: (audience === "details"
                 ? detailsBrief(content)
                 : content
               ).slice(0, 4096),
-              ...(agentAudience(event) ? { audience: "agents" as const } : {}),
+              ...(audience && quiet(audience) ? { audience } : {}),
             }),
           ];
         }),

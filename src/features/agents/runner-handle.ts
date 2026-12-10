@@ -3,7 +3,7 @@ import type { DeviceSettings } from "../../shared/device-settings";
 import { freezeArray } from "../../shared/freeze-array.ts";
 import type { ProtectionAction } from "../agent-protection/service";
 import type { ArtifactSummaryFilter } from "../relay/artifact-summaries";
-import { agentAudience } from "../relay/audience";
+import { quietAudience } from "../relay/audience";
 import type { ChannelSummary } from "../relay/contracts";
 import type { RelayEvent } from "../relay/events";
 import { verifiedSubthreadReplyAnchors } from "../relay/subthread";
@@ -478,7 +478,7 @@ export function createRunnerHandle(
               !channel.metadataPending
             )
               work.confirmSolo(channel.name ?? undefined);
-            work.reply(published.id, !agentAudience(published));
+            work.reply(published.id, !quietAudience(published));
           }
           return published;
         } catch (error) {

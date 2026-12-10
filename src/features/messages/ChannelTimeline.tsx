@@ -1,4 +1,5 @@
 // biome-ignore-all lint/a11y/noNoninteractiveTabindex: The history region must support keyboard scrolling.
+import { quiet } from "../relay/audience";
 import type { DetailsState } from "./DetailsMessage";
 import { AgentConnectionSetup } from "../agents/AgentConnectionSetup";
 import { detailsSheetOverlap, useComposerScope } from "./composer-overlay";
@@ -602,7 +603,7 @@ function Timeline({
   const classifiable = (row: ChannelMessage) =>
     !row.membership &&
     !row.huddle &&
-    row.audience !== "agents" &&
+    !quiet(row.audience) &&
     row.authorId !== queries.viewer;
   const entryAttention =
     boundaryPending &&
@@ -2838,14 +2839,12 @@ function Timeline({
           {renderedOncePerRender((row, index) => {
             const disclosure = disclosures.get(row.id);
             const hidden = foldedActivity.has(row.id);
-            const previousRow =
-              row.audience === "agents"
-                ? rows[index - 1]
-                : publicMessageNeighbor(rows, index, -1);
-            const nextRow =
-              row.audience === "agents"
-                ? rows[index + 1]
-                : publicMessageNeighbor(rows, index, 1);
+            const previousRow = quiet(row.audience)
+              ? rows[index - 1]
+              : publicMessageNeighbor(rows, index, -1);
+            const nextRow = quiet(row.audience)
+              ? rows[index + 1]
+              : publicMessageNeighbor(rows, index, 1);
             const day =
               index === 0
                 ? true
@@ -2891,7 +2890,7 @@ function Timeline({
                     inside ||
                     presentation.bubbleAnchors.has(row.id) ||
                     (row.id === lastPublicMessage?.id &&
-                      row.audience !== "agents" &&
+                      !quiet(row.audience) &&
                       !row.membership &&
                       row.authorId === liveAgents[0]) ||
                     (!!nextRow &&
@@ -2993,9 +2992,7 @@ function Timeline({
                 {!unreadRun && newMessages}
                 <ActivityExpansion
                   open={!hidden && !containedOwners.has(row.id)}
-                  enabled={
-                    row.audience === "agents" || !!row.relayedFrom?.verified
-                  }
+                  enabled={quiet(row.audience) || !!row.relayedFrom?.verified}
                 >
                   {row.membership ? (
                     <MembershipRow

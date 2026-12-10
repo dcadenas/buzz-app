@@ -1,3 +1,4 @@
+import { quiet } from "../relay/audience";
 import { useConversationPresentation } from "../conversation/ConversationPresentation";
 import {
   type CSSProperties,
@@ -576,7 +577,7 @@ export function MessageReactions(
         })}
       {active &&
         reactions.length > 0 &&
-        row.audience !== "agents" &&
+        !quiet(row.audience) &&
         !props.disabled && (
           <span
             className={`${styles.inlineReactionTool} buzz-compact-controls`}

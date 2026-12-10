@@ -1,3 +1,4 @@
+import { quiet } from "../relay/audience";
 import { ForwardedMessage } from "./ForwardedMessage";
 import { DownloadImagesMenuItem } from "./MediaDownloadAction";
 import { requestWork, isSettledWork } from "../agents/request-work";
@@ -522,7 +523,7 @@ function MessageRowContent({
   const canViewTranscript =
     canViewActivity &&
     transcriptView &&
-    row.audience !== "agents" &&
+    !quiet(row.audience) &&
     !row.membership &&
     !row.huddle &&
     canOpenLink?.(transcriptView);
@@ -536,7 +537,7 @@ function MessageRowContent({
   const own = !canViewActivity && !!viewer && row.authorId === viewer;
   const activityAgents = canViewActivity
     ? [row.authorId]
-    : own && row.audience !== "agents"
+    : own && !quiet(row.audience)
       ? [
           ...new Set([
             ...row.mentions,
@@ -1911,7 +1912,7 @@ export const MessageRow = memo(function AudienceMessageRow(
         <RelayedMessageRow {...props} />
       ) : titleLine(props, titleRenderer) ? (
         <ThreadTitleRow {...props} />
-      ) : row.audience === "agents" ? (
+      ) : quiet(row.audience) ? (
         <AgentsMessageRow {...props} />
       ) : (
         <FullMessageRow {...props} />

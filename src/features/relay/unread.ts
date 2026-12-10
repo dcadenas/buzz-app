@@ -2,7 +2,12 @@ import { cachedByteSize } from "./budget";
 import { viewerMember } from "./membership";
 import type { ProfileQueries } from "./profile-directory";
 import { workflowOwner } from "./workflow-attribution";
-import { agentAudience, detailsBrief, messageAudience } from "./audience";
+import {
+  detailsBrief,
+  messageAudience,
+  quiet,
+  quietAudience,
+} from "./audience";
 import {
   senderKey,
   type InboxItem,
@@ -688,8 +693,8 @@ export function createUnread({
     threadRootId: string | undefined;
     mentioned: boolean;
     broadcast: boolean;
-    /** Signed `audience=agents`: coordination between agents, which people
-     * see quietly. It never counts or earns attention. */
+    /** A quiet signed audience (`agents` or `automation`), which people see
+     * quietly. It never counts or earns attention. */
     quiet: boolean;
   };
   let indexed = false;
@@ -812,11 +817,11 @@ export function createUnread({
   }
   /** The viewer wrote this message for people, so it makes its conversation
    * the viewer's: an automatic follow. A message the viewer's key signed with
-   * the `audience: agents` tag is automation (a relay, brief or notice an app
-   * posted for the viewer), which never counts for anyone, so it claims
-   * nothing either. Explicit follow choices still win over both. */
+   * a quiet audience is automation (a relay, brief or notice an app posted
+   * for the viewer), which never counts for anyone, so it claims nothing
+   * either. Explicit follow choices still win over both. */
   const claims = (event: RelayEvent) =>
-    event.pubkey === viewer && !agentAudience(event);
+    event.pubkey === viewer && !quietAudience(event);
   function markReferenced(event: RelayEvent) {
     for (const [name, id] of event.tags)
       if (name === "e" && id) referenced.add(id.toLowerCase());
@@ -849,7 +854,7 @@ export function createUnread({
       broadcast: event.tags.some(
         ([name, value]) => name === "broadcast" && value === "1",
       ),
-      quiet: agentAudience(event),
+      quiet: quietAudience(event),
     };
     rows.push(entry);
     byChannel.set(channel, rows);
@@ -1886,7 +1891,7 @@ export function createUnread({
               return event &&
                 !row.threadRootId &&
                 !row.membership &&
-                row.audience !== "agents" &&
+                !quiet(row.audience) &&
                 row.authorId !== viewer &&
                 !elsewhere.has(row.id) &&
                 (!best || order(event, best) > 0)
@@ -3110,8 +3115,8 @@ export function createUnread({
   }
   function refuseAgentCoordination(messageId: string) {
     const event = events.get(messageId);
-    if (event && agentAudience(event))
-      throw new Error("Messages between agents cannot be marked unread");
+    if (event && quietAudience(event))
+      throw new Error("Quiet messages cannot be marked unread");
   }
   function messageSubtree(channelId: string, messageId: string) {
     const selected = requireMessage(
@@ -4064,7 +4069,7 @@ export function createUnread({
       if (
         root &&
         !isDm(target.channelId) &&
-        !(rootEvent && agentAudience(rootEvent)) &&
+        !(rootEvent && quietAudience(rootEvent)) &&
         !capability.following(target.channelId, root)
       )
         // The mark is saved; a follow that fails to save leaves it standing.
