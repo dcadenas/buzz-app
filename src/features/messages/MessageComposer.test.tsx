@@ -78,6 +78,7 @@ import { createAgentChoices } from "../agents/choices";
 import type { LocalAgents } from "../agents/local";
 import { localAgentsFixture } from "../agents/local-testing";
 import { UploadError, UPLOAD_FAILURES } from "../relay/attachments";
+import { requestScheduledEdit } from "./ScheduleSend";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import type { Outbox, OutgoingEvent } from "../relay/outbox";
 import { createMessages } from "../relay/messages";
@@ -10399,6 +10400,48 @@ it("follows a plugin's later answers in its own untouched prefill", () => {
   h.fill("@Bea thanks");
   lead.answer(first.pubkey);
   expect(h.input()).toHaveValue("@Bea thanks");
+});
+
+it("keeps a plugin's later answers out of a scheduled message being edited", () => {
+  const lead = pluginDefault(second.pubkey);
+  const h = mount({ extensions: lead.extensions });
+  h.setProfiles(
+    new Map([
+      [first.pubkey, { name: "Honey", isAgent: true }],
+      [second.pubkey, { name: "Bea", isAgent: true }],
+    ]),
+  );
+  expect(h.input()).toHaveValue("@Bea ");
+  // The scheduled message reads exactly as the plugin's prefill did.
+  const at = Math.floor(Date.now() / 1000) + 3600;
+  act(() =>
+    requestScheduledEdit({
+      id: "a".repeat(32),
+      eventId: "e",
+      createdAt: at - 3600,
+      generation: 1,
+      state: "pending",
+      sendAt: at,
+      channelId: "channel",
+      message: {
+        id: "m",
+        pubkey: "p",
+        created_at: at,
+        kind: 9,
+        tags: [
+          ["h", "channel"],
+          ["p", second.pubkey],
+        ],
+        content: "@Bea ",
+      },
+    }),
+  );
+  expect(screen.getByText(/Editing message scheduled for/)).toBeInTheDocument();
+  const scheduled = h.input().value;
+  lead.answer(first.pubkey);
+  expect(h.input()).toHaveValue(scheduled);
+  lead.answer(undefined);
+  expect(h.input()).toHaveValue(scheduled);
 });
 
 it.each([
