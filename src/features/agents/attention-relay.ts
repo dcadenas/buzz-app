@@ -9,6 +9,7 @@ import {
   nextOccurrence,
   OBJECT_LIMIT,
   validateObject,
+  zoneProblem,
   type AttentionObject,
   type AttentionValue,
   type TimerWatch,
@@ -223,7 +224,8 @@ export async function attentionSet(
                   : (validateObject(slug, fields.value) ??
                     (fields.schema === ATTENTION_SCHEMA
                       ? unstorable(fields.value)
-                      : unschedulable(fields.value))),
+                      : (zoneProblem(fields.value) ??
+                        unschedulable(fields.value)))),
     );
     const key = slug ?? `invalid/${d}`;
     if (key in heads) continue;

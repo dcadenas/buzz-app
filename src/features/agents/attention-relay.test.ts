@@ -519,6 +519,33 @@ describe("one writer revision", () => {
     );
   });
 
+  it("skips a v2 calendar timer whose time_zone is not an IANA name", async () => {
+    const d = await attentionD(channel, "watch/off");
+    const record = (time_zone: string) =>
+      sign({
+        ...revision({
+          channel,
+          d,
+          slug: "watch/off",
+          op: "create",
+          value: interest,
+        }),
+        content: JSON.stringify({
+          schema: "agent-attention/v2",
+          slug: "watch/off",
+          value: {
+            ...timer,
+            interval_secs: undefined,
+            schedule: { time: "09:00", time_zone },
+          },
+        }),
+      });
+    const off = await attentionSet(channel, [record("+05:30")]);
+    expect(off.skipped["watch/off"]?.problem).toMatch(/IANA time zone name/);
+    const named = await attentionSet(channel, [record("Asia/Kolkata")]);
+    expect(named.skipped).toEqual({});
+  });
+
   it("skips a calendar timer whose first time has no date, and applies the rest", async () => {
     const r = relay();
     const store = async (slug: string, value: unknown) => {

@@ -73,6 +73,20 @@ export function validTimeZone(timeZone: string) {
     return false;
   }
 }
+/** Whether `timeZone` is an IANA name or link spelled as in the database,
+ * as NIP-AP requires on the relay. `validTimeZone` stays looser, because
+ * Stable stored what Intl accepts locally (offsets, any case).
+ * Intl gives no list of every link, so this rejects a value that differs
+ * from Intl's resolved name only by case. A wrongly cased link that Intl
+ * rewrites to another name (e.g. `us/eastern`) still passes. No IANA name
+ * starts with `+` or `-`, so a value that does is an offset. */
+export function ianaTimeZone(timeZone: string) {
+  if (/^[+-]/.test(timeZone) || !validTimeZone(timeZone)) return false;
+  const resolved = format(timeZone).resolvedOptions().timeZone;
+  return (
+    resolved === timeZone || resolved.toLowerCase() !== timeZone.toLowerCase()
+  );
+}
 export const validTime = (time: string) => TIME.test(time);
 
 /** The first occurrence strictly after `after` (Unix seconds). */
