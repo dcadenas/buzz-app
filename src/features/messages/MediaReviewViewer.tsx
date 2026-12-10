@@ -861,24 +861,71 @@ function ReviewComments({
     return teardown;
   }, [selectedComment, selectedParent, selectedVisible]);
   // Open where the reader was in the thread behind the review. Replies load in
-  // pages, so wait for the anchor to arrive, then place it once.
+  // pages, so place the anchor once it arrives and re-place if a later page
+  // reparents it under an older parent before the reader scrolls or selects.
+  const anchorParent = readingAnchor
+    ? tree.parents.get(readingAnchor)
+    : undefined;
   const anchorVisible =
     anchorLoaded &&
     !!readingAnchor &&
     tree.ancestors(readingAnchor).every((id) => expanded.has(id));
-  const anchored = useRef(false);
+  const anchorScroll = useRef<{
+    anchor: string | undefined;
+    parent: string | undefined;
+    placed: boolean;
+    stopped: boolean;
+  }>({ anchor: undefined, parent: undefined, placed: false, stopped: false });
+  useEffect(() => {
+    const section = comments.current;
+    if (!readingAnchor || !section) return;
+    const stop = () => {
+      anchorScroll.current.stopped = true;
+      for (const type of stopSelectionScrollEvents)
+        section.removeEventListener(type, stop);
+    };
+    if (selectedComment) {
+      stop();
+      return;
+    }
+    if (anchorScroll.current.stopped) return;
+    for (const type of stopSelectionScrollEvents)
+      section.addEventListener(type, stop, { passive: true });
+    return () => {
+      for (const type of stopSelectionScrollEvents)
+        section.removeEventListener(type, stop);
+    };
+  }, [readingAnchor, selectedComment]);
   useLayoutEffect(() => {
     const section = comments.current;
-    const row =
-      anchorVisible &&
-      section?.querySelector(
-        `[data-review-comment="${CSS.escape(readingAnchor ?? "")}"]`,
-      );
-    if (anchored.current || !section || !row) return;
-    anchored.current = true;
+    const state = anchorScroll.current;
+    if (state.anchor !== readingAnchor) {
+      state.anchor = readingAnchor;
+      state.parent = undefined;
+      state.placed = false;
+      state.stopped = false;
+    }
+    if (!anchorVisible) {
+      if (state.placed && state.parent === anchorParent) state.stopped = true;
+      return;
+    }
+    if (
+      !section ||
+      !readingAnchor ||
+      state.stopped ||
+      selectedComment ||
+      (state.placed && state.parent === anchorParent)
+    )
+      return;
+    const row = section.querySelector(
+      `[data-review-comment="${CSS.escape(readingAnchor)}"]`,
+    );
+    if (!row) return;
+    state.placed = true;
+    state.parent = anchorParent;
     section.scrollTop +=
       row.getBoundingClientRect().top - section.getBoundingClientRect().top;
-  }, [readingAnchor, anchorVisible]);
+  }, [readingAnchor, anchorParent, anchorVisible, selectedComment]);
   const authors = [...new Set(replies.flatMap(rowProfileIds))].sort().join(":");
   const profileGeneration = useProfileGeneration(session.profiles);
   useEffect(() => {

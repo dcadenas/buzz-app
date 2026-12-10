@@ -1426,17 +1426,21 @@ it("keeps a reading anchor and marker selection expanded and scrolled when their
   const root = message(viewer, "one", "Root video", 1, [
     ["imeta", `url ${videoUrl}`, "m video/mp4"],
   ]);
-  const anchorParent = message(peer, "one", "Late anchor parent", 2, [
+  const anchorGrandparent = message(peer, "one", "Late anchor grandparent", 2, [
     ["e", root.id, "", "reply"],
   ]);
-  const nestedAnchor = message(peer, "one", "Nested anchor reply", 4, [
+  const anchorParent = message(peer, "one", "Late anchor parent", 3, [
+    ["e", root.id, "", "root"],
+    ["e", anchorGrandparent.id, "", "reply"],
+  ]);
+  const nestedAnchor = message(peer, "one", "Nested anchor reply", 5, [
     ["e", root.id, "", "root"],
     ["e", anchorParent.id, "", "reply"],
   ]);
-  const markerParent = message(peer, "one", "Late marker parent", 3, [
+  const markerParent = message(peer, "one", "Late marker parent", 4, [
     ["e", root.id, "", "reply"],
   ]);
-  const nestedMarker = message(peer, "one", "⏱ 0:20 — Late parent marker", 5, [
+  const nestedMarker = message(peer, "one", "⏱ 0:20 — Late parent marker", 6, [
     ["e", root.id, "", "root"],
     ["e", markerParent.id, "", "reply"],
     ["buzz:media", videoUrl],
@@ -1496,14 +1500,18 @@ it("keeps a reading anchor and marker selection expanded and scrolled when their
       width: 0,
       height: bottom - top,
     }) as DOMRect;
+  let anchorTop = 200;
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
     function (this: Element) {
       if (this === thread) return box(100);
       if ((this as HTMLElement).dataset?.messageId === nestedAnchor.id)
         return box(110, 160);
+      if ((this as HTMLElement).dataset?.reviewComment === nestedAnchor.id)
+        return box(anchorTop);
       return box(0, 0);
     },
   );
+  const scrollTop = vi.spyOn(Element.prototype, "scrollTop", "set");
   const scrolledElements: Element[] = [];
   vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(
     function (this: HTMLElement) {
@@ -1562,6 +1570,47 @@ it("keeps a reading anchor and marker selection expanded and scrolled when their
     expect(
       await within(comments).findByText("Nested anchor reply"),
     ).toBeVisible();
+    const initialAnchorNode = comments.querySelector(
+      `[data-review-comment="${nestedAnchor.id}"]`,
+    );
+    assert.exists(initialAnchorNode);
+    const anchorScrollWrites = () =>
+      scrollTop.mock.calls.filter(
+        (_, index) => scrollTop.mock.contexts[index] === comments,
+      );
+    expect(anchorScrollWrites()).toEqual([[200]]);
+
+    // Deliver the reading anchor's older parent before any user scroll:
+    // the parent auto-expands and the remounted anchor is placed again.
+    anchorTop = 450;
+    await act(async () => {
+      traffic?.receive([anchorParent]);
+    });
+    expect(
+      await within(comments).findByText("Late anchor parent"),
+    ).toBeVisible();
+    expect(within(comments).getByText("Nested anchor reply")).toBeVisible();
+    const movedAnchorNode = comments.querySelector(
+      `[data-review-comment="${nestedAnchor.id}"]`,
+    );
+    assert.exists(movedAnchorNode);
+    expect(movedAnchorNode).not.toBe(initialAnchorNode);
+    expect(anchorScrollWrites()).toEqual([[200], [650]]);
+
+    // Once the reader scrolls, a later reparenting still expands the ancestor
+    // branch so the anchor stays visible, but does not hijack scrollTop.
+    fireEvent.wheel(comments);
+    anchorTop = 900;
+    await act(async () => {
+      traffic?.receive([anchorGrandparent]);
+    });
+    expect(
+      await within(comments).findByText("Late anchor grandparent"),
+    ).toBeVisible();
+    expect(within(comments).getByText("Nested anchor reply")).toBeVisible();
+    expect(anchorScrollWrites()).toEqual([[200], [650]]);
+
+    // Now click the marker for a comment whose parent has not arrived yet.
     const markerButton = within(dialog).getByRole("button", {
       name: `Seek to 0:20, ${peer.pubkey.slice(0, 10)}`,
     });
@@ -1572,26 +1621,23 @@ it("keeps a reading anchor and marker selection expanded and scrolled when their
     assert.exists(initialTarget);
     expect(scrolledElements).toContain(initialTarget);
 
-    // Deliver both parents while the viewer stays mounted.
+    // Deliver the marker's parent while the viewer stays mounted.
     scrolledElements.length = 0;
     await act(async () => {
-      traffic?.receive([anchorParent, markerParent]);
+      traffic?.receive([markerParent]);
     });
 
-    // Both branches auto-expand so neither comment folds out of view.
+    // The marker's parent auto-expands, selection re-scrolls to the newly
+    // mounted element, and layout settlement keeps observing it.
     expect(
-      await within(comments).findByText("Late anchor parent"),
+      await within(comments).findByText("Late marker parent"),
     ).toBeVisible();
-    expect(within(comments).getByText("Nested anchor reply")).toBeVisible();
-    expect(within(comments).getByText("Late marker parent")).toBeVisible();
     const movedTarget = comments.querySelector(
       `[data-review-comment="${nestedMarker.id}"]`,
     );
     assert.exists(movedTarget);
     expect(movedTarget).not.toBe(initialTarget);
     expect(movedTarget).toHaveAttribute("data-selected", "true");
-    // Selection re-scrolls to the newly mounted element under its parent and
-    // keeps observing layout shifts for it.
     expect(scrolledElements).toContain(movedTarget);
     const activeObserver = [...resizeCallbacks]
       .reverse()
@@ -1603,16 +1649,16 @@ it("keeps a reading anchor and marker selection expanded and scrolled when their
 
     // Manual collapse of the newly revealed anchor branch still sticks on later updates.
     const anchorBranch = comments
-      .querySelector(`[data-review-comment="${anchorParent.id}"]`)
+      .querySelector(`[data-review-comment="${anchorGrandparent.id}"]`)
       ?.closest('[data-depth="0"]');
     assert.exists(anchorBranch);
     await user.click(
       within(anchorBranch as HTMLElement).getByRole("button", {
-        name: "Collapse 1 reply",
+        name: "Collapse 2 replies",
       }),
     );
     expect(within(comments).queryByText("Nested anchor reply")).toBeNull();
-    const later = message(peer, "one", "Unrelated follow-up", 6, [
+    const later = message(peer, "one", "Unrelated follow-up", 7, [
       ["e", root.id, "", "reply"],
     ]);
     await act(async () => {
