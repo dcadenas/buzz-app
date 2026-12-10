@@ -129,6 +129,14 @@ export type Conversation = {
   /** `registerMessageAction` accepts `placement: "open"`. Absent on older
    * hosts, which list such an action in the message menu instead. */
   readonly messageOpenActions?: true;
+  /** The viewer's own messages signed with `["audience","agents"]` stay
+   * automation posted with their key: they don't make the viewer an agent
+   * author in a conversation's activity, so the viewer's typed messages there
+   * still count as requests, and they don't make a thread the viewer's in
+   * Activity. Absent on older hosts, which treat every author of such a
+   * message as an agent, the viewer included; post agent-audience messages
+   * with the owner's key only where this is set. */
+  readonly ownAgentAudiencePosts?: true;
   identityMarks: ContributionReader<IdentityMark>;
   registerIdentityMark(mark: IdentityMark): void;
   /** Lets a plugin keep messages a composer is about to publish; see `SendGate`. */
@@ -241,6 +249,7 @@ const settingsCardId = /^[a-z0-9][a-z0-9._-]{0,127}$/;
 
 export class ConversationService extends Service implements Conversation {
   readonly messageOpenActions = true as const;
+  readonly ownAgentAudiencePosts = true as const;
   readonly attachments;
   private readonly attachmentEntries;
   // An accessor defined in the constructor: it reads its caller's context, and
