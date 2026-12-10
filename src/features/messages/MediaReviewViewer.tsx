@@ -725,48 +725,67 @@ function ReviewComments({
     () => new Set(),
   );
   const anchorLoaded = replies.some((row) => row.id === readingAnchor);
-  // Auto-expand once per trigger (owning attachment, reading anchor, timeline
-  // marker, or newly sent nested reply) without fighting a manual collapse.
-  const revealed = useRef<{
-    ownerId?: string | undefined;
-    ownerBranches: Set<string>;
-    anchor?: string | undefined;
-    selection?: number | undefined;
-    sent?: number | undefined;
-  }>({ ownerBranches: new Set() });
+  // Auto-expand each trigger's ancestors as they arrive (owning attachment,
+  // reading anchor, timeline marker, or newly sent nested reply) without
+  // fighting a manual collapse.
+  const revealed = useRef({
+    owner: { key: undefined as string | undefined, ids: new Set<string>() },
+    anchor: { key: undefined as string | undefined, ids: new Set<string>() },
+    selection: { key: undefined as number | undefined, ids: new Set<string>() },
+    sent: { key: undefined as number | undefined, ids: new Set<string>() },
+  });
   useLayoutEffect(() => {
     const state = revealed.current;
     const next: string[] = [];
-    if (state.ownerId !== attachmentOwnerId) {
-      state.ownerId = attachmentOwnerId;
-      state.ownerBranches = new Set();
-    }
-    if (attachmentOwnerId) {
-      for (const id of [
-        ...tree.ancestors(attachmentOwnerId),
-        ...(tree.children.get(attachmentOwnerId)?.length
-          ? [attachmentOwnerId]
-          : []),
-      ]) {
-        if (!state.ownerBranches.has(id)) {
-          state.ownerBranches.add(id);
+    const reveal = <Key extends string | number>(
+      track: { key: Key | undefined; ids: Set<string> },
+      key: Key | undefined,
+      ids: readonly string[],
+    ) => {
+      if (track.key !== key) {
+        track.key = key;
+        track.ids = new Set();
+      }
+      if (key === undefined) return;
+      for (const id of ids) {
+        if (!track.ids.has(id)) {
+          track.ids.add(id);
           next.push(id);
         }
       }
-    }
-    if (readingAnchor && anchorLoaded && state.anchor !== readingAnchor) {
-      state.anchor = readingAnchor;
-      next.push(...tree.ancestors(readingAnchor));
-    }
-    if (selectedComment && state.selection !== selectedComment.request) {
-      state.selection = selectedComment.request;
-      next.push(...tree.ancestors(selectedComment.id));
-    }
-    if (revealedBranch && state.sent !== revealedBranch.request) {
-      state.sent = revealedBranch.request;
-      const ancestors = tree.ancestors(revealedBranch.id);
-      next.push(...(ancestors.length ? ancestors : [revealedBranch.id]));
-    }
+    };
+    reveal(
+      state.owner,
+      attachmentOwnerId,
+      attachmentOwnerId
+        ? [
+            ...tree.ancestors(attachmentOwnerId),
+            ...(tree.children.get(attachmentOwnerId)?.length
+              ? [attachmentOwnerId]
+              : []),
+          ]
+        : [],
+    );
+    reveal(
+      state.anchor,
+      anchorLoaded ? readingAnchor : undefined,
+      anchorLoaded && readingAnchor ? tree.ancestors(readingAnchor) : [],
+    );
+    reveal(
+      state.selection,
+      selectedComment?.request,
+      selectedComment ? tree.ancestors(selectedComment.id) : [],
+    );
+    reveal(
+      state.sent,
+      revealedBranch?.request,
+      revealedBranch
+        ? (() => {
+            const ancestors = tree.ancestors(revealedBranch.id);
+            return ancestors.length ? ancestors : [revealedBranch.id];
+          })()
+        : [],
+    );
     if (!next.length) return;
     setExpanded((current) =>
       next.every((id) => current.has(id))
@@ -782,34 +801,49 @@ function ReviewComments({
     tree,
   ]);
   const comments = useRef<HTMLElement>(null);
+  const selectedLoaded =
+    !!selectedComment && replies.some((row) => row.id === selectedComment.id);
+  const selectedParent = selectedComment
+    ? tree.parents.get(selectedComment.id)
+    : undefined;
   const selectedVisible =
-    !!selectedComment &&
+    selectedLoaded &&
     tree.ancestors(selectedComment.id).every((id) => expanded.has(id));
-  const scrolledSelection = useRef<number | undefined>(undefined);
+  const selectionScroll = useRef<{
+    request: number | undefined;
+    parent: string | undefined;
+    stopped: boolean;
+  }>({ request: undefined, parent: undefined, stopped: false });
   useEffect(() => {
     const section = comments.current;
-    if (
-      !selectedComment ||
-      !selectedVisible ||
-      !section ||
-      scrolledSelection.current === selectedComment.request
-    )
+    const state = selectionScroll.current;
+    const sameRequest =
+      !!selectedComment && state.request === selectedComment.request;
+    if (!selectedVisible) {
+      if (sameRequest && state.parent === selectedParent) state.stopped = true;
       return;
-    const target = section.querySelector<HTMLElement>(
-      `[data-review-comment="${CSS.escape(selectedComment.id)}"]`,
-    );
-    if (!target) return;
-    scrolledSelection.current = selectedComment.request;
+    }
+    if (!selectedComment || !section || (sameRequest && state.stopped)) return;
+    const selector = `[data-review-comment="${CSS.escape(selectedComment.id)}"]`;
+    if (!section.querySelector(selector)) return;
+    state.request = selectedComment.request;
+    state.parent = selectedParent;
+    state.stopped = false;
     let observer: ResizeObserver | undefined;
-    const stop = () => {
+    const teardown = () => {
       observer?.disconnect();
       observer = undefined;
       for (const type of stopSelectionScrollEvents)
-        section.removeEventListener(type, stop);
+        section.removeEventListener(type, stopByUser);
+    };
+    const stopByUser = () => {
+      state.stopped = true;
+      teardown();
     };
     const scrollToTarget = () => {
-      if (!target.isConnected) {
-        stop();
+      const target = section.querySelector<HTMLElement>(selector);
+      if (!target) {
+        teardown();
         return;
       }
       target.scrollIntoView?.({ block: "nearest" });
@@ -823,9 +857,9 @@ function ReviewComments({
     observer = new ResizeObserver(scrollToTarget);
     observer.observe(list);
     for (const type of stopSelectionScrollEvents)
-      section.addEventListener(type, stop, { passive: true });
-    return stop;
-  }, [selectedComment, selectedVisible]);
+      section.addEventListener(type, stopByUser, { passive: true });
+    return teardown;
+  }, [selectedComment, selectedParent, selectedVisible]);
   // Open where the reader was in the thread behind the review. Replies load in
   // pages, so wait for the anchor to arrive, then place it once.
   const anchorVisible =

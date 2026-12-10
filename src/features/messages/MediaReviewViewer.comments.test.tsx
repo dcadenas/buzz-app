@@ -1417,3 +1417,213 @@ it("expands a collapsed branch when clicking a video timeline marker or sending 
   await typeAndSend(user, "Frame follow-up");
   expect(await within(comments).findByText("Frame follow-up")).toBeVisible();
 });
+
+it("keeps a reading anchor and marker selection expanded and scrolled when their parents arrive later", async () => {
+  const viewer = keypair();
+  const peer = keypair();
+  const relay = keypair();
+  const videoUrl = "https://fixture.test/late-parent.mp4";
+  const root = message(viewer, "one", "Root video", 1, [
+    ["imeta", `url ${videoUrl}`, "m video/mp4"],
+  ]);
+  const anchorParent = message(peer, "one", "Late anchor parent", 2, [
+    ["e", root.id, "", "reply"],
+  ]);
+  const nestedAnchor = message(peer, "one", "Nested anchor reply", 4, [
+    ["e", root.id, "", "root"],
+    ["e", anchorParent.id, "", "reply"],
+  ]);
+  const markerParent = message(peer, "one", "Late marker parent", 3, [
+    ["e", root.id, "", "reply"],
+  ]);
+  const nestedMarker = message(peer, "one", "⏱ 0:20 — Late parent marker", 5, [
+    ["e", root.id, "", "root"],
+    ["e", markerParent.id, "", "reply"],
+    ["buzz:media", videoUrl],
+  ]);
+  // Initial window omits both parents so both replies render top-level first.
+  const events = [root, nestedAnchor, nestedMarker];
+  let traffic: LiveCallbacks | undefined;
+  const owner = createRelaySession(
+    {
+      viewer: viewer.pubkey,
+      relayAuthor: relay.pubkey,
+      scope: "https://relay.example",
+      media: (url) => url,
+      subscribe(callbacks) {
+        traffic = callbacks;
+        return { update() {}, retry() {}, dispose() {} };
+      },
+      async query(filters) {
+        return (
+          threadWindowQuery(
+            { relay, scope: "https://relay.example", viewer: viewer.pubkey },
+            filters,
+            events,
+          ) ??
+          filters.flatMap((filter) => {
+            if (filter.kinds?.includes(39002) || filter.kinds?.includes(39000))
+              return [
+                roster(relay, "one", [viewer.pubkey, peer.pubkey]),
+                metadata(relay, "one", "One"),
+              ];
+            if (filter.ids)
+              return events.filter((event) => filter.ids?.includes(event.id));
+            return [];
+          })
+        );
+      },
+    },
+    { outboxStorage: { load: () => [], save: () => {} } },
+  );
+  owners.push(owner);
+  await owner.session.read([
+    { kinds: [39002, 39000], "#d": ["one"], limit: 10 },
+  ]);
+
+  const thread = document.createElement("div");
+  thread.dataset.messageScroller = "";
+  thread.innerHTML = `<div data-message-id="${nestedAnchor.id}"></div>`;
+  document.body.append(thread);
+  const opener = document.createElement("button");
+  thread.append(opener);
+  const box = (top: number, bottom = top + 50) =>
+    ({
+      top,
+      bottom,
+      left: 0,
+      right: 0,
+      width: 0,
+      height: bottom - top,
+    }) as DOMRect;
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: Element) {
+      if (this === thread) return box(100);
+      if ((this as HTMLElement).dataset?.messageId === nestedAnchor.id)
+        return box(110, 160);
+      return box(0, 0);
+    },
+  );
+  const scrolledElements: Element[] = [];
+  vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(
+    function (this: HTMLElement) {
+      scrolledElements.push(this);
+    },
+  );
+  const resizeCallbacks: {
+    cb: ResizeObserverCallback;
+    target?: Element | undefined;
+  }[] = [];
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      entry: { cb: ResizeObserverCallback; target?: Element | undefined };
+      constructor(cb: ResizeObserverCallback) {
+        this.entry = { cb };
+        resizeCallbacks.push(this.entry);
+      }
+      observe(target: Element) {
+        this.entry.target = target;
+      }
+      disconnect() {
+        this.entry.target = undefined;
+      }
+    },
+  );
+
+  const user = userEvent.setup();
+  try {
+    render(
+      <MediaReviewViewer
+        attachment={{ url: videoUrl, kind: "video" }}
+        session={owner.session}
+        scope="late-parent-reveal"
+        channelId="one"
+        channelName="One"
+        messageId={root.id}
+        initialTime={0}
+        restoreFocus={{ current: opener }}
+        onOpenLink={() => false}
+        close={() => {}}
+      />,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Video review" });
+    const comments = await within(dialog).findByRole("region", {
+      name: "Media comments",
+    });
+    const video = dialog.querySelector("video");
+    assert.exists(video);
+    Object.defineProperty(video, "duration", {
+      configurable: true,
+      value: 60,
+    });
+    fireEvent.durationChange(video);
+
+    expect(
+      await within(comments).findByText("Nested anchor reply"),
+    ).toBeVisible();
+    const markerButton = within(dialog).getByRole("button", {
+      name: `Seek to 0:20, ${peer.pubkey.slice(0, 10)}`,
+    });
+    await user.click(markerButton);
+    const initialTarget = comments.querySelector(
+      `[data-review-comment="${nestedMarker.id}"]`,
+    );
+    assert.exists(initialTarget);
+    expect(scrolledElements).toContain(initialTarget);
+
+    // Deliver both parents while the viewer stays mounted.
+    scrolledElements.length = 0;
+    await act(async () => {
+      traffic?.receive([anchorParent, markerParent]);
+    });
+
+    // Both branches auto-expand so neither comment folds out of view.
+    expect(
+      await within(comments).findByText("Late anchor parent"),
+    ).toBeVisible();
+    expect(within(comments).getByText("Nested anchor reply")).toBeVisible();
+    expect(within(comments).getByText("Late marker parent")).toBeVisible();
+    const movedTarget = comments.querySelector(
+      `[data-review-comment="${nestedMarker.id}"]`,
+    );
+    assert.exists(movedTarget);
+    expect(movedTarget).not.toBe(initialTarget);
+    expect(movedTarget).toHaveAttribute("data-selected", "true");
+    // Selection re-scrolls to the newly mounted element under its parent and
+    // keeps observing layout shifts for it.
+    expect(scrolledElements).toContain(movedTarget);
+    const activeObserver = [...resizeCallbacks]
+      .reverse()
+      .find((entry) => entry.target === comments.firstElementChild);
+    assert.exists(activeObserver);
+    scrolledElements.length = 0;
+    activeObserver.cb([], {} as ResizeObserver);
+    expect(scrolledElements).toEqual([movedTarget]);
+
+    // Manual collapse of the newly revealed anchor branch still sticks on later updates.
+    const anchorBranch = comments
+      .querySelector(`[data-review-comment="${anchorParent.id}"]`)
+      ?.closest('[data-depth="0"]');
+    assert.exists(anchorBranch);
+    await user.click(
+      within(anchorBranch as HTMLElement).getByRole("button", {
+        name: "Collapse 1 reply",
+      }),
+    );
+    expect(within(comments).queryByText("Nested anchor reply")).toBeNull();
+    const later = message(peer, "one", "Unrelated follow-up", 6, [
+      ["e", root.id, "", "reply"],
+    ]);
+    await act(async () => {
+      traffic?.receive([later]);
+    });
+    expect(
+      await within(comments).findByText("Unrelated follow-up"),
+    ).toBeVisible();
+    expect(within(comments).queryByText("Nested anchor reply")).toBeNull();
+  } finally {
+    vi.restoreAllMocks();
+    thread.remove();
+  }
+});
