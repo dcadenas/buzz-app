@@ -165,7 +165,7 @@ export function UpdateSettings({
               variant="preference"
               value={channel.selected}
               placeholder="Choose a channel"
-              description="Choose a channel, then check for updates. You decide when to install."
+              description="Choose a channel, then check for updates."
               error={channel.error}
               disabled={["available", "downloading", "installing"].includes(
                 status.state,
