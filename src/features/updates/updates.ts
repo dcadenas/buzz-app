@@ -89,7 +89,8 @@ const tauriPlatform: UpdatePlatform = {
       timeout: UPDATE_CHECK_TIMEOUT_MS,
     });
   },
-  // Restarts only after agent shutdown is confirmed, like Quit.
+  // Exits as Quit does, which stops local agents without asking, then opens
+  // Buzz again.
   relaunch: () => invoke("update_restart"),
 };
 
@@ -149,6 +150,8 @@ export function createUpdates(
   let disposed = false;
   let update: UpdateHandle | null = null;
   let checkInFlight = false;
+  /** Settles when the check in flight does. */
+  let checkSettled: Promise<void> | null = null;
   let downloadInFlight = false;
   let installInFlight = false;
   let manualResultRequested = false;
@@ -295,6 +298,8 @@ export function createUpdates(
     if (CHECK_BLOCKED_STATES.has(status.state)) return;
 
     checkInFlight = true;
+    let settle = () => {};
+    checkSettled = new Promise((resolve) => (settle = resolve));
     manualResultRequested = false;
     const started = revision;
     let backgroundChannelCheck = false;
@@ -366,6 +371,8 @@ export function createUpdates(
       const recheck = !disposed && needsManualCheck();
       manualResultRequested = false;
       checkInFlight = false;
+      checkSettled = null;
+      settle();
       if (recheck) void runCheck(false);
     }
   };
@@ -432,6 +439,8 @@ export function createUpdates(
     /** Keep failed installs and their retry results reachable outside Settings. */
     noticeRecovery: () => noticeRecovery,
     checkForUpdate: () => runCheck(false),
+    /** A background check, or the one already in flight; settles with it. */
+    checkInBackground: () => checkSettled ?? runCheck(true),
     installAndRelaunch,
     dispose() {
       disposed = true;

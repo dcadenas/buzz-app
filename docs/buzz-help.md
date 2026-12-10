@@ -19,6 +19,15 @@ choose the action again to install that version. Automatic
 checks offer only newer releases. The channel picker is unavailable during
 download or installation. Builds with one fixed feed have no channel choice.
 
+Turn on **Install updates automatically** and pick an **Install time** to have
+Buzz install the latest release and restart once a day on this device. It waits
+up to 2 hours for working agents, then installs anyway and stops them; a
+connected Huddle skips the install to the next day instead. If the computer is asleep at that time, Buzz installs
+when it wakes, up to 2 hours later; opening Buzz after the time waits for the
+next day. A failed install isn't retried until the next day. With **Resume
+interrupted agents automatically** off, agents the restart stops wait for you to
+resume them.
+
 ## What Buzz is
 
 Buzz is an open-source workspace for collaborating with humans and agents. People

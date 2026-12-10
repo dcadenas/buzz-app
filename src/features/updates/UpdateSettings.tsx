@@ -13,13 +13,33 @@ import { ArrowsClockwiseIcon } from "../../shared/design-system/icons";
 import { Header } from "../../shared/design-system/ui/Header";
 import { SettingsGroup } from "../../shared/design-system/ui/SettingsGroup";
 import { Select } from "../../shared/design-system/ui/Select";
+import { Input } from "../../shared/design-system/ui/Input";
+import { PreferenceRow } from "../../shared/design-system/ui/PreferenceRow";
+import { SwitchPreferenceRow } from "../../shared/design-system/ui/SwitchPreferenceRow";
+import { SettingsSectionLink } from "../navigation/SettingsSectionLink";
+import { autoResumes } from "../agents/auto-resume";
+import type { AgentStore } from "../agents/store";
 import { blockedUpdateMessage, type Updates } from "./updates";
+import {
+  DEFAULT_INSTALL_TIME,
+  validInstallTime,
+  type InstallSchedule,
+} from "./schedule";
+
+const noSchedule = () => () => {};
+const noScheduleState = () => null;
 
 export function UpdateSettings({
   updates,
+  schedule,
+  agentStorage,
+  onSection,
   active,
 }: {
   updates: Updates;
+  schedule?: InstallSchedule | undefined;
+  agentStorage?: AgentStore | undefined;
+  onSection?: ((section: string) => void) | undefined;
   active: boolean;
 }) {
   const frontendIdentity = buildIdentity(
@@ -36,6 +56,19 @@ export function UpdateSettings({
     updates.channelSnapshot,
     updates.channelSnapshot,
   );
+  const scheduled = useSyncExternalStore(
+    schedule?.subscribe ?? noSchedule,
+    schedule?.snapshot ?? noScheduleState,
+    schedule?.snapshot ?? noScheduleState,
+  );
+  // Read again each time the section opens, after a change in Agent setup.
+  const [resumes, setResumes] = useState(() =>
+    agentStorage ? autoResumes(agentStorage) : true,
+  );
+  useEffect(() => {
+    if (active && agentStorage) setResumes(autoResumes(agentStorage));
+  }, [active, agentStorage]);
+  const [draftTime, setDraftTime] = useState<string | null>(null);
   const selected = channel.channels.find(
     (option) => option.id === channel.selected,
   );
@@ -148,6 +181,55 @@ export function UpdateSettings({
               ]}
               onValueChange={updates.selectChannel}
             />
+          </SettingsGroup>
+        )}
+        {isTauri() && schedule && scheduled && (
+          <SettingsGroup>
+            <SwitchPreferenceRow
+              label="Install updates automatically"
+              description="Every day at the time you choose, Buzz installs the latest update and restarts."
+              checked={scheduled.time !== null}
+              onCheckedChange={(on) =>
+                schedule.setTime(on ? DEFAULT_INSTALL_TIME : null)
+              }
+              feedback={
+                scheduled.error ? (
+                  <p role="alert" className="error text-body-sm">
+                    {scheduled.error}
+                  </p>
+                ) : scheduled.time !== null && !resumes ? (
+                  <p className="text-body-sm text-subtle">
+                    Interrupted agents will wait for you to resume them after
+                    the update.{" "}
+                    <SettingsSectionLink section="agents" open={onSection}>
+                      Resume them automatically
+                    </SettingsSectionLink>
+                  </p>
+                ) : undefined
+              }
+            />
+            {scheduled.time !== null && (
+              <PreferenceRow
+                title="Install time"
+                subtitle="If your computer is asleep then, Buzz installs when it wakes, up to 2 hours later."
+                controlId="update-install-time"
+                trailing={(labelProps) => (
+                  <Input
+                    {...labelProps}
+                    id="update-install-time"
+                    type="time"
+                    controlSize="sm"
+                    value={draftTime ?? scheduled.time ?? ""}
+                    onChange={(event) => setDraftTime(event.target.value)}
+                    onBlur={() => {
+                      if (draftTime && validInstallTime(draftTime))
+                        schedule.setTime(draftTime);
+                      setDraftTime(null);
+                    }}
+                  />
+                )}
+              />
+            )}
           </SettingsGroup>
         )}
         <EmptyState

@@ -68,6 +68,8 @@ import {
   verifyNativeStored,
 } from "../features/relay/native";
 import { createUpdates } from "../features/updates/updates";
+import { createInstallSchedule } from "../features/updates/schedule";
+import type { HuddleStatus } from "../features/huddle/service";
 import { PanelsService } from "../features/panels/service";
 import { BackdropsService } from "../features/backdrops/service";
 import { NoticesService } from "../features/notices/service";
@@ -211,6 +213,17 @@ export function createServices() {
     undefined,
     settings,
   );
+  // A scheduled install waits for agents' turns within its window, and skips
+  // the day rather than drop a call.
+  const installSchedule = createInstallSchedule(updates, {
+    agentsWorking: agents.isWorking,
+    inCall: () =>
+      ["connecting", "connected"].includes(
+        (
+          ctx.reflect.get("huddleStatus") as HuddleStatus | undefined
+        )?.phase() ?? "idle",
+      ),
+  });
   ctx.effect(() =>
     plugins.protectRemoval({
       protects: (id) => agents.protectedBy(id),
@@ -509,9 +522,11 @@ export function createServices() {
     externalApps,
     appearance,
     updates,
+    installSchedule,
     dispose() {
       identity?.dispose();
       appearance.dispose();
+      installSchedule.dispose();
       updates.dispose();
       shortcutBindings.dispose();
       // Start root cancellation without waiting for plugin-owned cleanup. Cordis

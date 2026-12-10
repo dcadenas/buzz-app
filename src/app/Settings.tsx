@@ -115,6 +115,7 @@ import { pluginSection as replaceableSection } from "../features/agent-harness/s
 import type { SettingsCards } from "../features/settings/service";
 import { OwnedContribution } from "../plugins/OwnedContribution";
 import type { Updates } from "../features/updates/updates";
+import type { InstallSchedule } from "../features/updates/schedule";
 import { UpdateSettings } from "../features/updates/UpdateSettings";
 import { CommunityDepartureSettings } from "./CommunityDepartureSettings";
 import {
@@ -680,6 +681,7 @@ export function Settings({
   shortcutBindings,
   notifications,
   updates,
+  installSchedule,
   navigation,
   installRequests,
   onSection,
@@ -706,6 +708,7 @@ export function Settings({
   shortcutBindings: ShortcutBindings;
   notifications: NotificationsService;
   updates: Updates;
+  installSchedule?: InstallSchedule | undefined;
   navigation?:
     | import("../features/navigation/service").PageNavigation
     | undefined;
@@ -1584,7 +1587,13 @@ export function Settings({
         )}
         <div hidden={selected !== "updates"}>
           {visited.has("updates") && (
-            <UpdateSettings updates={updates} active={selected === "updates"} />
+            <UpdateSettings
+              updates={updates}
+              schedule={installSchedule}
+              agentStorage={agents?.storage}
+              onSection={openSection}
+              active={selected === "updates"}
+            />
           )}
         </div>
         {contributed.map(
