@@ -333,9 +333,7 @@ fn verify(event: &serde_json::Value) {
     assert_eq!(event["id"], format!("{hash:x}"));
     let signature: secp256k1::schnorr::Signature = event["sig"].as_str().unwrap().parse().unwrap();
     let public: secp256k1::XOnlyPublicKey = event["pubkey"].as_str().unwrap().parse().unwrap();
-    secp256k1::Secp256k1::verification_only()
-        .verify_schnorr(&signature, &hash, &public)
-        .unwrap();
+    signature.verify(&hash, &public).unwrap();
 }
 
 #[test]
@@ -3743,11 +3741,9 @@ async fn read_state_unread_v2_codec_is_its_own_paired_shape() {
             ]))
             .unwrap(),
         );
-        let secp = secp256k1::Secp256k1::new();
-        let keypair = secp256k1::Keypair::from_seckey_byte_array(&secp, [1; 32]).unwrap();
+        let keypair = secp256k1::Keypair::from_secret_bytes([1; 32]).unwrap();
         event["id"] = format!("{hash:x}").into();
-        event["sig"] = secp
-            .sign_schnorr_no_aux_rand(&hash, &keypair)
+        event["sig"] = secp256k1::schnorr::sign_no_aux_rand(&hash, &keypair)
             .to_string()
             .into();
         verify(&event);
@@ -3871,11 +3867,9 @@ async fn thread_follows_codec_is_a_separate_exact_shape() {
         ]))
         .unwrap(),
     );
-    let secp = secp256k1::Secp256k1::new();
-    let keypair = secp256k1::Keypair::from_seckey_byte_array(&secp, [1; 32]).unwrap();
+    let keypair = secp256k1::Keypair::from_secret_bytes([1; 32]).unwrap();
     unreadable["id"] = format!("{hash:x}").into();
-    unreadable["sig"] = secp
-        .sign_schnorr_no_aux_rand(&hash, &keypair)
+    unreadable["sig"] = secp256k1::schnorr::sign_no_aux_rand(&hash, &keypair)
         .to_string()
         .into();
     let decoded = host
@@ -5023,10 +5017,8 @@ async fn cancelled_native_reads_close_their_connection_and_writes_refuse_an_id()
 
 #[tokio::test]
 async fn native_signature_checks_reject_tampered_and_malformed_claims() {
-    let secp = secp256k1::Secp256k1::new();
     let keys = secp256k1::Keypair::from_secret_key(
-        &secp,
-        &secp256k1::SecretKey::from_byte_array([7; 32]).unwrap(),
+        &secp256k1::SecretKey::from_secret_bytes([7; 32]).unwrap(),
     );
     let digest = [9u8; 32];
     let claim = |id: [u8; 32], sig: &str| SignatureClaim {
@@ -5034,7 +5026,7 @@ async fn native_signature_checks_reject_tampered_and_malformed_claims() {
         pubkey: keys.x_only_public_key().0.to_string(),
         sig: sig.into(),
     };
-    let sig = secp.sign_schnorr_no_aux_rand(&digest, &keys).to_string();
+    let sig = secp256k1::schnorr::sign_no_aux_rand(&digest, &keys).to_string();
     let checked = relay_verify_signatures(vec![
         claim(digest, &sig),
         claim([8; 32], &sig),

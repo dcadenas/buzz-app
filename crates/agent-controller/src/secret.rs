@@ -1,6 +1,6 @@
 use crate::Result;
 use bech32::{primitives::decode::CheckedHrpstring, Bech32};
-use secp256k1::{PublicKey, Secp256k1, SecretKey};
+use secp256k1::{schnorr, PublicKey, SecretKey};
 use zeroize::Zeroizing;
 
 /// NIP-AR artifact revisions.
@@ -33,8 +33,8 @@ impl Secret {
         let mut bytes = Zeroizing::new([0; 32]);
         loop {
             getrandom::fill(bytes.as_mut()).map_err(|_| "Could not generate agent identity")?;
-            if let Ok(mut key) = SecretKey::from_byte_array(*bytes) {
-                let pubkey = PublicKey::from_secret_key(&Secp256k1::signing_only(), &key)
+            if let Ok(mut key) = SecretKey::from_secret_bytes(*bytes) {
+                let pubkey = PublicKey::from_secret_key(&key)
                     .x_only_public_key()
                     .0
                     .to_string();
@@ -165,11 +165,9 @@ impl Secret {
                 .map_err(|_| "Could not encode agent event")?;
         let hash = Sha256::digest(serialized);
         let mut secret =
-            SecretKey::from_byte_array(*self.bytes).map_err(|_| "Invalid agent key")?;
-        let mut pair = Keypair::from_secret_key(&Secp256k1::signing_only(), &secret);
-        let signature = Secp256k1::signing_only()
-            .sign_schnorr_no_aux_rand(&hash, &pair)
-            .to_string();
+            SecretKey::from_secret_bytes(*self.bytes).map_err(|_| "Invalid agent key")?;
+        let mut pair = Keypair::from_secret_key(&secret);
+        let signature = schnorr::sign_no_aux_rand(&hash, &pair).to_string();
         secret.non_secure_erase();
         pair.non_secure_erase();
         Ok(
@@ -303,8 +301,8 @@ impl Secret {
         Self::checked(Zeroizing::new(*bytes), expected)
     }
     fn checked(bytes: Zeroizing<[u8; 32]>, expected: &str) -> Result<Self> {
-        let mut key = SecretKey::from_byte_array(*bytes).map_err(|_| "Agent key is malformed")?;
-        let pubkey = PublicKey::from_secret_key(&Secp256k1::signing_only(), &key)
+        let mut key = SecretKey::from_secret_bytes(*bytes).map_err(|_| "Agent key is malformed")?;
+        let pubkey = PublicKey::from_secret_key(&key)
             .x_only_public_key()
             .0
             .to_string();
@@ -399,8 +397,8 @@ pub(crate) fn validate_attestation(raw: &str, agent: &str) -> Result<()> {
         .parse()
         .map_err(|_| "Invalid owner attestation signature")?;
     let digest = Sha256::digest(format!("nostr:agent-auth:{agent}:{}", tag[2]));
-    Secp256k1::verification_only()
-        .verify_schnorr(&signature, &digest, &owner)
+    signature
+        .verify(&digest, &owner)
         .map_err(|_| "Owner attestation does not authorize this agent key")?;
     if !tag[2].is_empty() {
         return Err("Conditional owner attestations need event-aware readiness; this controller cannot start them yet".into());
@@ -411,12 +409,11 @@ pub(crate) fn validate_attestation(raw: &str, agent: &str) -> Result<()> {
 pub(crate) fn test_attestation(agent: &str) -> String {
     use secp256k1::Keypair;
     use sha2::{Digest, Sha256};
-    let secp = Secp256k1::new();
     let mut bytes = [0; 32];
     bytes[31] = 2;
-    let pair = Keypair::from_secret_key(&secp, &SecretKey::from_byte_array(bytes).unwrap());
+    let pair = Keypair::from_secret_key(&SecretKey::from_secret_bytes(bytes).unwrap());
     let digest = Sha256::digest(format!("nostr:agent-auth:{agent}:"));
-    let sig = secp.sign_schnorr_no_aux_rand(&digest, &pair);
+    let sig = schnorr::sign_no_aux_rand(&digest, &pair);
     serde_json::to_string(&[
         "auth",
         &pair.x_only_public_key().0.to_string(),

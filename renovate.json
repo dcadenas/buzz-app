@@ -95,13 +95,6 @@
       "allowedVersions": "<0.63"
     },
     {
-      "description": "secp256k1 0.32+ changes signing and key APIs, and pairing must match nostr's version, so it gets its own PR.",
-      "matchManagers": ["cargo"],
-      "matchPackageNames": ["secp256k1"],
-      "groupName": "secp256k1",
-      "groupSlug": "secp256k1"
-    },
-    {
       "description": "Pairing passes nostr's keys to secp256k1 directly, so it stays on the 0.30 that nostr 0.45 links.",
       "matchManagers": ["cargo"],
       "matchFileNames": ["crates/pairing/Cargo.toml"],

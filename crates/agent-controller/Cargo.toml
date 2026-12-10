@@ -19,7 +19,7 @@ nostr = { version = "=0.45.10", default-features = false, features = ["std", "ni
 getrandom = "0.4"
 buzz-credential-store = { path = "../credential-store" }
 url = "2"
-secp256k1 = { version = "0.31", default-features = false, features = ["std"] }
+secp256k1 = { version = "0.33", default-features = false, features = ["std"] }
 bech32 = "0.12"
 zeroize = "1.9"
 

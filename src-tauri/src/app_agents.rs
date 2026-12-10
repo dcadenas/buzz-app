@@ -1995,14 +1995,13 @@ mod tests {
 
     /// The owner's NIP-OA tag for `agent`, from a fixed owner key.
     fn attestation(agent: &str) -> Vec<String> {
-        use secp256k1::{Keypair, Secp256k1, SecretKey};
+        use secp256k1::{schnorr, Keypair, SecretKey};
         use sha2::{Digest, Sha256};
-        let secp = Secp256k1::new();
         let mut bytes = [0; 32];
         bytes[31] = 2;
-        let pair = Keypair::from_secret_key(&secp, &SecretKey::from_byte_array(bytes).unwrap());
+        let pair = Keypair::from_secret_key(&SecretKey::from_secret_bytes(bytes).unwrap());
         let digest = Sha256::digest(format!("nostr:agent-auth:{agent}:"));
-        let sig = secp.sign_schnorr_no_aux_rand(&digest, &pair);
+        let sig = schnorr::sign_no_aux_rand(&digest, &pair);
         vec![
             "auth".into(),
             pair.x_only_public_key().0.to_string(),

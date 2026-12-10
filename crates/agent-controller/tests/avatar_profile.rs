@@ -1,5 +1,5 @@
 use buzz_agent_controller::{CreationProfile, Secret};
-use secp256k1::{schnorr::Signature, Keypair, Secp256k1, SecretKey, XOnlyPublicKey};
+use secp256k1::{schnorr, schnorr::Signature, Keypair, SecretKey, XOnlyPublicKey};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -27,11 +27,8 @@ fn signed(content: &str, at: u64, kind: u16) -> Value {
         Sha256::digest(serde_json::to_vec(&json!([0, PUB, at, kind, tags, content])).unwrap());
     let mut bytes = [0; 32];
     bytes[31] = 1;
-    let pair = Keypair::from_secret_key(
-        &Secp256k1::new(),
-        &SecretKey::from_byte_array(bytes).unwrap(),
-    );
-    let sig = Secp256k1::new().sign_schnorr_no_aux_rand(&hash, &pair);
+    let pair = Keypair::from_secret_key(&SecretKey::from_secret_bytes(bytes).unwrap());
+    let sig = schnorr::sign_no_aux_rand(&hash, &pair);
     json!({"id":format!("{hash:x}"), "pubkey":PUB, "created_at":at, "kind":kind, "tags":tags, "content":content, "sig":sig.to_string()})
 }
 fn verify(event: &Value) {
@@ -49,9 +46,7 @@ fn verify(event: &Value) {
     assert_eq!(event["id"], format!("{hash:x}"));
     let key: XOnlyPublicKey = PUB.parse().unwrap();
     let sig: Signature = event["sig"].as_str().unwrap().parse().unwrap();
-    Secp256k1::verification_only()
-        .verify_schnorr(&sig, &hash, &key)
-        .unwrap();
+    sig.verify(&hash, &key).unwrap();
 }
 fn now() -> u64 {
     std::time::SystemTime::now()

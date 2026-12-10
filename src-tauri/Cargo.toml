@@ -70,7 +70,7 @@ tauri-plugin-window-state = "2.5.0"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 bech32 = "0.12"
-secp256k1 = { version = "0.31", default-features = false, features = ["std"] }
+secp256k1 = { version = "0.33", default-features = false, features = ["std"] }
 getrandom = "0.4"
 zeroize = "1.9"
 nostr = { version = "=0.45.10", default-features = false, features = ["std", "nip44", "os-rng"] }
@@ -86,7 +86,7 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 [dev-dependencies]
 hex = "0.4"
 tokio = { version = "1", features = ["test-util"] }
-secp256k1 = { version = "0.31", features = ["std"] }
+secp256k1 = { version = "0.33", features = ["std"] }
 tauri = { version = "=2.12.4", features = ["test"] }
 rcgen = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }

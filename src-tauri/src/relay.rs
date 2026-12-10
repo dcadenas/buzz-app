@@ -549,15 +549,12 @@ pub(crate) struct SignatureClaim {
 /// BIP-340 checks off the webview's main thread; one result per claim, in order.
 #[tauri::command]
 pub(crate) async fn relay_verify_signatures(claims: Vec<SignatureClaim>) -> Result<Vec<bool>> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let secp = secp256k1::Secp256k1::verification_only();
-        claims.iter().map(|claim| signs(&secp, claim)).collect()
-    })
-    .await
-    .map_err(|_| "Signature verification could not complete".into())
+    tauri::async_runtime::spawn_blocking(move || claims.iter().map(signs).collect())
+        .await
+        .map_err(|_| "Signature verification could not complete".into())
 }
 
-fn signs(secp: &secp256k1::Secp256k1<secp256k1::VerifyOnly>, claim: &SignatureClaim) -> bool {
+fn signs(claim: &SignatureClaim) -> bool {
     let (Ok(id), Ok(pubkey), Ok(sig)) = (
         nostr::event::EventId::from_hex(&claim.id),
         claim.pubkey.parse::<secp256k1::XOnlyPublicKey>(),
@@ -565,7 +562,7 @@ fn signs(secp: &secp256k1::Secp256k1<secp256k1::VerifyOnly>, claim: &SignatureCl
     ) else {
         return false;
     };
-    secp.verify_schnorr(&sig, id.as_bytes(), &pubkey).is_ok()
+    sig.verify(id.as_bytes(), &pubkey).is_ok()
 }
 
 fn verify_signature(event: &serde_json::Value) -> Result<()> {
