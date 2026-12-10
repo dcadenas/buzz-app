@@ -175,8 +175,9 @@ function InboxPreviewCard({
     .map((item) => activityConversation(item, muted))
     .filter((item) => item !== undefined)
     .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
-  // Agent updates fold on the Activity page; the card names how many, as the
-  // badge leaves them out.
+  // Agent updates fold on the Activity page and leave the badge, so the card
+  // leaves them out of its rows and its unread summary, and names how many
+  // below its rows.
   const agentUpdates = foldAgentUpdates
     ? shown.filter((item) => item.agentUpdate)
     : [];
@@ -352,18 +353,14 @@ function InboxPreviewCard({
     mentions && `${mentions} ${mentions === 1 ? "mention" : "mentions"}`,
     threads && `${threads} ${threads === 1 ? "thread" : "threads"}`,
     dms && `${dms} ${dms === 1 ? "DM" : "DMs"}`,
-    agentUpdates.length &&
-      `${agentUpdates.length} ${agentUpdates.length === 1 ? "agent update" : "agent updates"}`,
   ].filter(Boolean);
   const summary = loading
     ? "Checking recent activity…"
     : unread.length
       ? [`${unread.length} unread`, ...kinds].join(" · ")
-      : agentUpdates.length
-        ? kinds.join(" · ")
-        : checked
-          ? "Nothing unread"
-          : undefined;
+      : checked
+        ? "Nothing unread"
+        : undefined;
   const open = (row: (typeof rows)[number]) => {
     const item =
       row.kind === "reaction"
@@ -462,7 +459,12 @@ function InboxPreviewCard({
             );
           })}
         </ul>
-      ) : loading ? (
+      ) : null}
+      {rows.length && agentUpdates.length ? (
+        <p className={`text-caption text-subtle ${styles.agentUpdates}`}>
+          {`Plus ${agentUpdates.length} ${agentUpdates.length === 1 ? "thread" : "threads"} with agent updates in Activity`}
+        </p>
+      ) : rows.length ? null : loading ? (
         [0, 1, 2].map((row) => (
           <div className={styles.placeholderRow} key={row} aria-hidden="true">
             <span className={styles.placeholderAvatar} />

@@ -479,12 +479,16 @@ function ActivityReactionGlyph({
   return <span aria-hidden="true">{reaction.content} </span>;
 }
 
-/** The senders of agent updates, newest row first, each once, with the
- * channel that names them. */
+/** The senders of agent updates' unread messages, newest row first, each
+ * once, with the channel that names them. The row's preview sender counts
+ * only while the preview message is unread: `moreUnread` holds the others. */
 function agentUpdateSenders(items: readonly InboxItem[]) {
   const senders = new Map<string, { sender: InboxSender; channelId: string }>();
   for (const item of items)
-    for (const sender of [item, ...(item.moreUnread?.senders ?? [])])
+    for (const sender of [
+      ...(item.unreadCount > (item.moreUnread?.count ?? 0) ? [item] : []),
+      ...(item.moreUnread?.senders ?? []),
+    ])
       if (!senders.has(senderKey(sender)))
         senders.set(senderKey(sender), {
           sender: {
@@ -524,6 +528,7 @@ export function AgentUpdatesRowButton({
   ComponentProps<typeof NavigationItem>,
   "icon" | "label" | "trailing" | "aria-label" | "aria-expanded"
 >) {
+  const previewId = useId();
   const newest = items[0];
   const senders = agentUpdateSenders(items).map(({ sender, channelId }) => ({
     key: senderKey(sender),
@@ -543,6 +548,7 @@ export function AgentUpdatesRowButton({
     <MessageListRow
       {...props}
       aria-label={`${threads} with agent updates`}
+      aria-describedby={previewId}
       aria-expanded={expanded}
       avatar={
         <Avatar
@@ -593,6 +599,7 @@ export function AgentUpdatesRowButton({
         )
       }
       unread
+      previewId={previewId}
       preview={`${new Intl.ListFormat(undefined, { type: "conjunction" }).format(named)} posted updates. None of them mention you.`}
     />
   );

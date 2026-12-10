@@ -699,11 +699,12 @@ function InboxList({
             : [],
       )
     : rows;
-  const listView = useRef(visible);
+  // The rows as listed, folded and with reactions, for picking focus's next row.
+  const listView = useRef(listRows);
   // The view a read's success is judged against, not the one it was clicked in.
   const readView = useRef({ unreadOnly, selectedId });
   useLayoutEffect(() => {
-    listView.current = visible;
+    listView.current = listRows;
     readView.current = { unreadOnly, selectedId };
   });
   useLayoutEffect(() => {
@@ -859,14 +860,16 @@ function InboxList({
       !row?.contains(focused)
     )
       return null;
-    const visible = listView.current;
-    const index = visible.findIndex(
-      (entry) =>
-        entry.channelId === item.channelId &&
-        (entry.id === item.id || entry.messageIds.includes(item.messageId)),
+    const listed = listView.current;
+    const index = listed.findIndex(
+      (row) =>
+        row.kind === "conversation" &&
+        row.item.channelId === item.channelId &&
+        (row.item.id === item.id ||
+          row.item.messageIds.includes(item.messageId)),
     );
     if (index < 0) return "";
-    return (visible[index + 1] ?? visible[index - 1])?.id ?? "";
+    return (listed[index + 1] ?? listed[index - 1])?.item.id ?? "";
   }
   /** Under Unread the row leaves the list, so focus moves on and Undo is offered;
    * otherwise it only stops being bold and its ✓ goes, so focus stays on the
@@ -1193,6 +1196,7 @@ function InboxList({
                     <li
                       key={row.item.id}
                       className={styles.row}
+                      data-inbox-row={row.item.id}
                       data-unread
                       data-agent-updates
                     >

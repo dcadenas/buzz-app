@@ -39,6 +39,9 @@ test("agent updates fold into one row that opens in place, until the setting is 
     /Agent updates.*2 threads.*Zoord and Zypo posted updates\. None of them mention you\./,
   ]);
   await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(fold).toHaveAccessibleDescription(
+    "Zoord and Zypo posted updates. None of them mention you.",
+  );
   await expect(activityRow(page)).toHaveAccessibleName("Activity 2 unread");
 
   await fold.click();
@@ -53,6 +56,35 @@ test("agent updates fold into one row that opens in place, until the setting is 
   // Opened, they are still unread and still out of the badge.
   await expect(rows.nth(3)).toHaveAttribute("data-unread", "true");
   await expect(activityRow(page)).toHaveAccessibleName("Activity 2 unread");
+  await fold.click();
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+
+  // The hover card counts only what the badge counts, and names the rest apart.
+  await openPage(page, "Messages");
+  await activityRow(page).hover();
+  const card = page.getByRole("dialog", { name: "Activity", exact: true });
+  await expect(
+    card.getByText("2 unread · 1 mention · 1 thread", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    card.getByText("Plus 2 threads with agent updates in Activity", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.mouse.move(900, 450);
+  await expect(card).toHaveCount(0);
+  await openPage(page, "Activity");
+
+  // Under Unread, reading the row above the closed fold moves focus to it.
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await inbox.getByRole("switch", { name: "Unread", exact: true }).click();
+  const question = rows.filter({ hasText: "Which branch do you want?" });
+  await question.hover();
+  await question.getByRole("button", { name: /^Mark as read / }).click();
+  await expect(question).toHaveCount(0);
+  await expect(fold).toBeFocused();
+  await expect(rows).toHaveText([/Dana/, /Agent updates/]);
+  await inbox.getByRole("switch", { name: "Unread", exact: true }).click();
 
   await openSettings(page);
   await selectSettingsSection(page, "Notifications");
@@ -71,5 +103,5 @@ test("agent updates fold into one row that opens in place, until the setting is 
     /Zoord.*The docs are updated/,
     /Zypo.*The build is green again/,
   ]);
-  await expect(activityRow(page)).toHaveAccessibleName("Activity 4 unread");
+  await expect(activityRow(page)).toHaveAccessibleName("Activity 3 unread");
 });

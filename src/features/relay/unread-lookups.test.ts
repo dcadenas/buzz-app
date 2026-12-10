@@ -392,3 +392,40 @@ it("Activity recovers the dropped root of a read reply marked unread", async () 
     stop();
   }
 });
+
+it("parents under one root page the viewer's replies once, past their agent-audience posts", async () => {
+  const { owner, store, reader } = await setup();
+  // Twenty replies under one old root, and the viewer's newest 600 posts in
+  // that thread are automation marked for agents. Only an older typed reply
+  // makes the thread theirs.
+  const root = event(peer, 9, 10, []);
+  const inThread = (pubkey: string, time: number, parent: RelayEvent) =>
+    event(pubkey, 9, time, [
+      ["e", root.id, "", "root"],
+      ["e", parent.id, "", "reply"],
+    ]);
+  const parents = Array.from({ length: 20 }, (_, i) =>
+    inThread(peer, 20 + i, root),
+  );
+  const typed = inThread(viewer, 50, root);
+  const automation = Array.from({ length: 600 }, (_, i) => ({
+    ...inThread(viewer, 100 + i, root),
+    tags: [...inThread(viewer, 100 + i, root).tags, ["audience", "agents"]],
+  }));
+  store.push(root, ...parents, typed, ...automation);
+  const siblings = parents.map((parent, i) => inThread(peer, 800 + i, parent));
+  owner.accept(siblings);
+  const attention = (sibling: RelayEvent) =>
+    owner.capability.attention("c0", sibling.id);
+  // Ask for every parent in one turn, so they share one lookup batch.
+  await vi.waitFor(() => {
+    const states = siblings.map(attention);
+    for (const state of states)
+      expect(state).toMatchObject({ category: "thread", unread: true });
+  });
+  // One thread pages back for all twenty parents: the newest page holds only
+  // automation, the next reaches the typed reply.
+  expect(
+    reader.read.mock.calls.filter(([[filter]]) => filter?.authors),
+  ).toHaveLength(2);
+});

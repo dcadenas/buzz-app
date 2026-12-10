@@ -2471,10 +2471,17 @@ export function createUnread({
         reference.rootId === (rootId ?? parentId))
     );
   };
+  /** Parents under one root share the root's answer. */
+  const threadOf = ({ parentId, rootId }: Target) => rootId ?? parentId;
+  /** One read's own time bound, so a long batch of pages is not cut short by
+   * one shared deadline and retried from its first page. */
+  const bounded = (signal: AbortSignal) =>
+    AbortSignal.any([signal, AbortSignal.timeout(10000)]);
   /** The viewer's replies under these parents and their roots, with their
    * deletions. `#e` also matches root tags, which the whole-thread answer
-   * relies on, so a busy thread can fill one page: split a full page, and page
-   * one parent back in time until a reply that decides it appears. */
+   * relies on, so a busy thread can fill one page: split a full page between
+   * threads, and page one thread back in time, for all its parents at once,
+   * until replies that decide them appear. */
   async function viewerReplies(
     channelId: string,
     parents: readonly Target[],
@@ -2500,24 +2507,30 @@ export function createUnread({
           ...(until === undefined ? {} : { until }),
         },
       ],
-      { signal, priority: "background" },
+      { signal: bounded(signal), priority: "background" },
     );
     const content = rows.filter((event) => contentKinds.includes(event.kind));
     if (content.length < 500) return [...rows];
-    if (parents.length > 1) {
-      const half = Math.ceil(parents.length / 2);
+    const threads = [...new Set(parents.map(threadOf))];
+    if (threads.length > 1) {
+      const first = new Set(threads.slice(0, Math.ceil(threads.length / 2)));
+      const inFirst = (parent: Target) => first.has(threadOf(parent));
       return [
-        ...(await viewerReplies(channelId, parents.slice(0, half), signal)),
-        ...(await viewerReplies(channelId, parents.slice(half), signal)),
+        ...(await viewerReplies(channelId, parents.filter(inFirst), signal)),
+        ...(await viewerReplies(
+          channelId,
+          parents.filter((parent) => !inFirst(parent)),
+          signal,
+        )),
       ];
     }
     // `until` is inclusive: stop when a page makes no progress, and after ten
     // pages (5,000 replies under one root) as a cost bound.
     const oldest = Math.min(...content.map((event) => event.created_at));
-    const [target] = parents;
     if (
-      !target ||
-      content.some((event) => claims(event) && decides(event, target)) ||
+      parents.every((target) =>
+        content.some((event) => claims(event) && decides(event, target)),
+      ) ||
       oldest === until ||
       pages >= 9
     )
@@ -2551,10 +2564,7 @@ export function createUnread({
         const ids = [
           ...new Set(chunk.flatMap(([, item]) => [...item.ids])),
         ].filter((id) => !structural(id));
-        const signal = AbortSignal.any([
-          lifetime.signal,
-          AbortSignal.timeout(10000),
-        ]);
+        const signal = lifetime.signal;
         let fetched: readonly RelayEvent[];
         let replies: readonly RelayEvent[];
         try {
@@ -2569,7 +2579,7 @@ export function createUnread({
                       limit: ids.length,
                     },
                   ],
-                  { signal, priority: "background" },
+                  { signal: bounded(signal), priority: "background" },
                 )
               : Promise.resolve([]),
             parents.some((parent) => !parent.structuralOnly)

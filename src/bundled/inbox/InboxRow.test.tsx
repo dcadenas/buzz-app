@@ -10,7 +10,12 @@ import type { InboxFeedSnapshot } from "../../features/relay/inbox-feed";
 import type { RelaySession } from "../../features/relay/session";
 import { keypair, message, signed } from "../../features/relay/testing";
 import { workflowLabel } from "../../features/relay/workflow-attribution";
-import { InboxRowButton, ReactionRowButton, rowIdentity } from "./InboxRow";
+import {
+  AgentUpdatesRowButton,
+  InboxRowButton,
+  ReactionRowButton,
+  rowIdentity,
+} from "./InboxRow";
 
 vi.mock("../../features/notifications/content", async (load) => {
   const actual =
@@ -275,4 +280,39 @@ it("shows a row's other unread senders on its avatar, naming the same ones, unti
   view.rerender(row({ ...read, unreadCount: 0 } as InboxItem));
   expect(view.getByRole("button")).toHaveAccessibleDescription("Shipping it");
   await waitFor(() => expect(faces()).toEqual([]));
+});
+
+it("names only unread senders in Agent updates, not a read preview's person", () => {
+  const person = "a".repeat(64);
+  const agent = "b".repeat(64);
+  const profiles = new Map<string, Profile>([
+    [person, { name: "Dana" }],
+    [agent, { name: "Zoord" }],
+  ]);
+  // The person's newer reply is read and still shows as the preview; only
+  // the agent's older reply is unread.
+  const item = {
+    id: "row",
+    channelId: "room",
+    authorId: person,
+    createdAt: 2,
+    unreadCount: 1,
+    moreUnread: { count: 1, senders: [{ authorId: agent }] },
+    agentUpdate: true,
+  } as unknown as InboxItem;
+  const view = render(
+    <AgentUpdatesRowButton
+      items={[item]}
+      channels={[]}
+      profiles={profiles}
+      resolveName={(_, fallback) => fallback}
+      session={{ media: undefined } as unknown as RelaySession}
+      expanded={false}
+    />,
+  );
+  expect(
+    view.getByRole("button", { name: "1 thread with agent updates" }),
+  ).toHaveAccessibleDescription(
+    "Zoord posted updates. None of them mention you.",
+  );
 });
