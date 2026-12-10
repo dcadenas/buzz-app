@@ -1797,6 +1797,8 @@ button.mediaPreview {
   /* Comments beside media, and their loading placeholders, keep the small
      avatar column. */
   --size-message-avatar: var(--size-control-sm);
+  container-type: inline-size;
+  container-name: messages;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -2278,6 +2280,10 @@ html[data-keyboard-navigation] .membership .membershipName:focus-visible {
 }
 .replyBranchSummary {
   margin-inline-start: calc(var(--size-message-avatar) + var(--space-2));
+}
+.mediaReviewThread .replyBranchSummary {
+  margin-top: calc(-1 * var(--space-1));
+  margin-bottom: var(--space-2);
 }
 /* Summary metadata can reflow as whole avatar/count groups at narrow widths. */
 .replyBranchSummary > button {
@@ -2963,6 +2969,14 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
   padding: 0;
   grid-template-columns: 1.5rem minmax(0, 1fr);
   column-gap: var(--space-2);
+}
+/* Nested comment branches share ThreadPanel's spine and hooks while keeping
+   comment row spacing inside each list item so sibling spines connect cleanly. */
+:where(.mediaReviewViewer .mediaReviewThread) .replyBranch {
+  --reply-spine-start: calc(100% - var(--space-2));
+}
+.mediaReviewViewer .mediaReviewThread .replyItem {
+  display: flow-root;
 }
 
 .mediaReviewViewer .threadNote {

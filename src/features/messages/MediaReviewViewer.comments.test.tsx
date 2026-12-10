@@ -18,7 +18,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import type { EventTemplate } from "nostr-tools";
-import { afterEach, assert, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
 import type { LiveCallbacks } from "../relay/live";
 import type { ReadFilter, RelayEvent } from "../relay/events";
 import { createRelaySession } from "../relay/session";
@@ -37,8 +37,13 @@ import { LinkThreadTabContext } from "../conversation/LinkLabelContext";
 
 const owners: ReturnType<typeof createRelaySession>[] = [];
 
+beforeEach(() => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+});
+
 afterEach(() => {
   cleanup();
+  delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   for (const owner of owners.splice(0)) owner.dispose();
@@ -785,7 +790,9 @@ it.each([false, true])(
       value: 100,
     });
     fireEvent.durationChange(video);
-    await user.click(within(dialog).getByRole("button", { name: "0:42" }));
+    await user.click(
+      await within(dialog).findByRole("button", { name: "0:42" }),
+    );
     expect(video.currentTime).toBe(42);
     video.currentTime = 1;
     await user.click(
@@ -1089,4 +1096,324 @@ it("keeps the comment composer forward announcer inside the media-review modal",
   expect(document.getElementById(`${input.id}-forward-announcement`)).toBe(
     announcement,
   );
+});
+
+it("nests subthread replies under their parent branch with top-level day dividers only", async () => {
+  const peer = keypair();
+  const day1 = 1_700_000_000;
+  const day2 = day1 + 86_400;
+  const { user } = await setupReview({
+    kind: "image",
+    replies: (viewer, root) => {
+      const parentA = message(peer, "one", "Top-level A", day1, [
+        ["e", root.id, "", "reply"],
+      ]);
+      const siblingB = message(peer, "one", "Top-level B", day1 + 60, [
+        ["e", root.id, "", "reply"],
+      ]);
+      const childA1 = message(viewer, "one", "Nested under A", day2, [
+        ["e", root.id, "", "root"],
+        ["e", parentA.id, "", "reply"],
+      ]);
+      const grandchildA2 = message(peer, "one", "Deep reply in A", day2 + 60, [
+        ["e", root.id, "", "root"],
+        ["e", childA1.id, "", "reply"],
+      ]);
+      const viewerBranch = message(viewer, "one", "Viewer branch", day1 + 120, [
+        ["e", root.id, "", "reply"],
+      ]);
+      const viewerChild = message(peer, "one", "Reply to viewer", day1 + 180, [
+        ["e", root.id, "", "root"],
+        ["e", viewerBranch.id, "", "reply"],
+      ]);
+      return [
+        parentA,
+        siblingB,
+        childA1,
+        grandchildA2,
+        viewerBranch,
+        viewerChild,
+      ];
+    },
+  });
+  const comments = await screen.findByRole("region", {
+    name: "Media comments",
+  });
+  expect(await within(comments).findByText("Top-level A")).toBeVisible();
+  expect(within(comments).getByText("Top-level B")).toBeVisible();
+  expect(within(comments).getByText("Viewer branch")).toBeVisible();
+  expect(within(comments).queryByText("Nested under A")).toBeNull();
+  expect(within(comments).queryByText("Deep reply in A")).toBeNull();
+  expect(within(comments).queryByText("Reply to viewer")).toBeNull();
+
+  // Only one top-level day divider exists (all top-level replies are on day1).
+  const initialDividers = comments.querySelectorAll("time").length;
+  await user.click(
+    within(comments).getByRole("button", { name: "View 2 replies" }),
+  );
+  expect(within(comments).getByText("Nested under A")).toBeVisible();
+  expect(within(comments).getByText("Deep reply in A")).toBeVisible();
+
+  // Nested replies render inside Top-level A's branch, ahead of Top-level B.
+  const order = [...comments.querySelectorAll("[data-review-comment]")].map(
+    (node) => node.textContent ?? "",
+  );
+  const indexA = order.findIndex((text) => text.includes("Top-level A"));
+  const indexChild1 = order.findIndex((text) =>
+    text.includes("Nested under A"),
+  );
+  const indexChild2 = order.findIndex((text) =>
+    text.includes("Deep reply in A"),
+  );
+  const indexB = order.findIndex((text) => text.includes("Top-level B"));
+  expect(indexA).toBeGreaterThanOrEqual(0);
+  expect(indexChild1).toBeGreaterThan(indexA);
+  expect(indexChild2).toBeGreaterThan(indexChild1);
+  expect(indexB).toBeGreaterThan(indexChild2);
+  // Day 2 nested replies must not introduce an out-of-order day divider inside the branch.
+  const branchA = within(comments)
+    .getByText("Top-level A")
+    .closest('[data-depth="0"]');
+  assert.exists(branchA);
+  expect(
+    within(branchA as HTMLElement).queryAllByRole("separator"),
+  ).toHaveLength(0);
+  expect(comments.querySelectorAll("time").length).toBeGreaterThan(
+    initialDividers,
+  );
+
+  // Collapsing folds the branch back and restores the summary button.
+  await user.click(
+    within(comments).getByRole("button", { name: "Collapse 2 replies" }),
+  );
+  expect(within(comments).queryByText("Nested under A")).toBeNull();
+  expect(
+    within(comments).getByRole("button", { name: "View 2 replies" }),
+  ).toHaveFocus();
+});
+
+it("auto-expands the owning branch for media posted in a nested reply while leaving other branches collapsed", async () => {
+  const peer = keypair();
+  const nestedUrl = "https://fixture.test/nested.mp4";
+  const viewer = keypair();
+  const relay = keypair();
+  const root = message(viewer, "one", "Root thread", 1);
+  const branchA = message(peer, "one", "Branch A parent", 2, [
+    ["e", root.id, "", "reply"],
+  ]);
+  const mediaReply = message(peer, "one", "Video inside branch A", 3, [
+    ["e", root.id, "", "root"],
+    ["e", branchA.id, "", "reply"],
+    ["imeta", `url ${nestedUrl}`, "m video/mp4"],
+  ]);
+  const siblingB = message(peer, "one", "Branch B parent", 4, [
+    ["e", root.id, "", "reply"],
+  ]);
+  const unrelatedChild = message(viewer, "one", "Branch B nested reply", 5, [
+    ["e", root.id, "", "root"],
+    ["e", siblingB.id, "", "reply"],
+  ]);
+  const events = [root, branchA, mediaReply, siblingB, unrelatedChild];
+  let traffic: LiveCallbacks | undefined;
+  const owner = createRelaySession(
+    {
+      viewer: viewer.pubkey,
+      relayAuthor: relay.pubkey,
+      scope: "https://relay.example",
+      media: (url) => url,
+      subscribe(callbacks) {
+        traffic = callbacks;
+        return { update() {}, retry() {}, dispose() {} };
+      },
+      async query(filters) {
+        return (
+          threadWindowQuery(
+            { relay, scope: "https://relay.example", viewer: viewer.pubkey },
+            filters,
+            events,
+          ) ??
+          filters.flatMap((filter) => {
+            if (filter.kinds?.includes(39002) || filter.kinds?.includes(39000))
+              return [
+                roster(relay, "one", [viewer.pubkey, peer.pubkey]),
+                metadata(relay, "one", "One"),
+              ];
+            if (filter.ids)
+              return events.filter((event) => filter.ids?.includes(event.id));
+            return [];
+          })
+        );
+      },
+    },
+    { outboxStorage: { load: () => [], save: () => {} } },
+  );
+  owners.push(owner);
+  await owner.session.read([
+    { kinds: [39002, 39000], "#d": ["one"], limit: 10 },
+  ]);
+  const user = userEvent.setup();
+  render(
+    <MediaReviewViewer
+      attachment={{ url: nestedUrl, kind: "video" }}
+      session={owner.session}
+      scope="nested-media-owner"
+      channelId="one"
+      channelName="One"
+      messageId={mediaReply.id}
+      initialTime={0}
+      onOpenLink={() => false}
+      close={() => {}}
+    />,
+  );
+  const comments = await screen.findByRole("region", {
+    name: "Media comments",
+  });
+  // Branch A auto-expands because it owns the opened video; Branch B stays collapsed.
+  expect(
+    await within(comments).findByText("Video inside branch A"),
+  ).toBeVisible();
+  expect(within(comments).getByText("Branch B parent")).toBeVisible();
+  expect(within(comments).queryByText("Branch B nested reply")).toBeNull();
+  expect(
+    within(comments).getByRole("button", { name: "View 1 reply" }),
+  ).toBeVisible();
+
+  // Manual collapse of the auto-expanded branch holds through later tree updates.
+  await user.click(
+    within(comments).getByRole("button", { name: "Collapse 1 reply" }),
+  );
+  expect(within(comments).queryByText("Video inside branch A")).toBeNull();
+  const liveReply = message(peer, "one", "Later top-level comment", 6, [
+    ["e", root.id, "", "reply"],
+  ]);
+  await act(async () => {
+    traffic?.receive([liveReply]);
+  });
+  expect(
+    await within(comments).findByText("Later top-level comment"),
+  ).toBeVisible();
+  expect(within(comments).queryByText("Video inside branch A")).toBeNull();
+});
+
+it("expands a collapsed branch when clicking a video timeline marker or sending a nested timed comment", async () => {
+  const peer = keypair();
+  const scrollIntoView = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+  const resizeCallbacks: {
+    cb: ResizeObserverCallback;
+    target?: Element | undefined;
+  }[] = [];
+  const { user, attachmentOwner } = await setupReview({
+    kind: "video",
+    attachmentInReply: true,
+    replies: (_viewer, root) => {
+      const branch = message(peer, "one", "Feedback topic", 3, [
+        ["e", root.id, "", "reply"],
+      ]);
+      const nestedMarker = message(
+        peer,
+        "one",
+        "⏱ 0:15 — Nested timestamp",
+        4,
+        [
+          ["e", root.id, "", "root"],
+          ["e", branch.id, "", "reply"],
+          ["buzz:media", "https://fixture.test/video.mp4"],
+        ],
+      );
+      return [branch, nestedMarker];
+    },
+  });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      entry: { cb: ResizeObserverCallback; target?: Element | undefined };
+      constructor(cb: ResizeObserverCallback) {
+        this.entry = { cb };
+        resizeCallbacks.push(this.entry);
+      }
+      observe(target: Element) {
+        this.entry.target = target;
+      }
+      disconnect() {
+        this.entry.target = undefined;
+      }
+    },
+  );
+  const dialog = await screen.findByRole("dialog", { name: "Video review" });
+  const comments = await within(dialog).findByRole("region", {
+    name: "Media comments",
+  });
+  const video = dialog.querySelector("video");
+  assert.exists(video);
+  Object.defineProperty(video, "duration", {
+    configurable: true,
+    value: 60,
+  });
+  fireEvent.durationChange(video);
+
+  expect(await within(comments).findByText("Feedback topic")).toBeVisible();
+  expect(within(comments).queryByText("Nested timestamp")).toBeNull();
+
+  // Clicking the marker expands the collapsed branch, selects and scrolls to the comment.
+  const nestedMarkerButton = within(dialog).getByRole("button", {
+    name: `Seek to 0:15, ${peer.pubkey.slice(0, 10)}`,
+  });
+  scrollIntoView.mockClear();
+  await user.click(nestedMarkerButton);
+  const nested = await within(comments).findByText("Nested timestamp");
+  expect(nested).toBeVisible();
+  expect(nested.closest("[data-review-comment]")).toHaveAttribute(
+    "data-selected",
+    "true",
+  );
+  const initialCalls = scrollIntoView.mock.calls.length;
+  expect(initialCalls).toBeGreaterThan(0);
+
+  // Subsequent layout growth in the comment list re-scrolls the selected
+  // comment into view until focus or input enters the comments scroller.
+  const listObserver = [...resizeCallbacks]
+    .reverse()
+    .find((entry) => entry.target === comments.firstElementChild);
+  assert.exists(listObserver);
+  listObserver.cb([], {} as ResizeObserver);
+  expect(scrollIntoView.mock.calls.length).toBe(initialCalls + 1);
+  fireEvent.focusIn(comments);
+  expect(listObserver.target).toBeUndefined();
+
+  // Collapsing holds across a later tree update (sending another comment),
+  // while re-clicking the same marker re-expands the branch.
+  await user.click(
+    within(comments).getByRole("button", { name: "Collapse 1 reply" }),
+  );
+  expect(within(comments).queryByText("Nested timestamp")).toBeNull();
+  await typeAndSend(user, "Initial note");
+  expect(await within(comments).findByText("Initial note")).toBeVisible();
+  expect(within(comments).queryByText("Nested timestamp")).toBeNull();
+  await user.click(nestedMarkerButton);
+  expect(await within(comments).findByText("Nested timestamp")).toBeVisible();
+
+  // Manually collapse the owner branch, then verify both a quick reaction and a
+  // timed composer send reopen the collapsed branch.
+  const ownerBranch = comments
+    .querySelector(`[data-review-comment="${attachmentOwner.id}"]`)
+    ?.closest('[data-depth="0"]');
+  assert.exists(ownerBranch);
+  await user.click(
+    within(ownerBranch as HTMLElement).getByRole("button", {
+      name: "Collapse 1 reply",
+    }),
+  );
+  expect(within(comments).queryByText("Initial note")).toBeNull();
+  await user.click(
+    within(dialog).getByRole("button", { name: "React 👍 at current frame" }),
+  );
+  expect(await within(comments).findByText("👍")).toBeVisible();
+  await user.click(
+    within(ownerBranch as HTMLElement).getByRole("button", {
+      name: "Collapse 2 replies",
+    }),
+  );
+  expect(within(comments).queryByText("👍")).toBeNull();
+  await typeAndSend(user, "Frame follow-up");
+  expect(await within(comments).findByText("Frame follow-up")).toBeVisible();
 });
